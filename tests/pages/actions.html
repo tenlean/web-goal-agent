@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Actions</title></head>
+<body>
+  <h1>Actions playground</h1>
+  <a href="simple.html">Go to simple page</a>
+  <button onclick="document.getElementById('clicks').textContent = Number(document.getElementById('clicks').textContent) + 1">Count</button>
+  <p>Clicks: <span id="clicks">0</span></p>
+  <form onsubmit="event.preventDefault(); document.getElementById('searched').textContent = this.q.value">
+    <label>Search <input name="q"></label>
+  </form>
+  <p>Searched for: <span id="searched"></span></p>
+  <label>Colour
+    <select id="colour"><option>Red</option><option>Blue</option></select>
+  </label>
+  <button disabled>Unavailable</button>
+  <div style="height: 3000px"></div>
+  <p id="bottom">Bottom of the page</p>
+</body>
+</html>
