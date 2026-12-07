@@ -1,7 +1,12 @@
 """Tests for rendering snapshot nodes as text (R1.1)."""
 
 from web_goal_agent.observation.models import PageNode
-from web_goal_agent.observation.render import MAX_TEXT_CHARS, render_node, render_nodes
+from web_goal_agent.observation.render import (
+    MAX_TEXT_CHARS,
+    render_node,
+    render_nodes,
+    render_snapshot,
+)
 
 
 def test_interactive_node_shows_id_role_and_name() -> None:
@@ -48,3 +53,35 @@ def test_nodes_render_one_per_line() -> None:
         PageNode(agent_id=None, role="text", name="Welcome"),
     ]
     assert render_nodes(nodes) == '[1] link "Home"\ntext "Welcome"'
+
+
+def many_buttons(count: int) -> list[PageNode]:
+    return [PageNode(agent_id=i, role="button", name=f"Button {i}") for i in range(1, count + 1)]
+
+
+def test_snapshot_within_budget_is_not_truncated() -> None:
+    """R1.2: a page that fits the budget is rendered in full, with no note."""
+    snapshot = render_snapshot(many_buttons(3), max_chars=1_000)
+    assert snapshot.truncated is False
+    assert snapshot.omitted_lines == 0
+    assert snapshot.text == render_nodes(many_buttons(3))
+
+
+def test_long_snapshot_is_cut_to_budget_with_note() -> None:
+    """R1.2: a long page is cut at a line boundary and ends with a note."""
+    snapshot = render_snapshot(many_buttons(100), max_chars=300)
+    lines = snapshot.text.splitlines()
+
+    assert snapshot.truncated is True
+    assert len(snapshot.text) <= 300
+    assert lines[0] == '[1] button "Button 1"'
+    assert lines[-1] == f"... (snapshot truncated: {snapshot.omitted_lines} more lines not shown)"
+    assert len(lines) - 1 + snapshot.omitted_lines == 100
+
+
+def test_tiny_budget_still_explains_truncation() -> None:
+    """R1.2: even when no line fits, the model is told the page was truncated."""
+    snapshot = render_snapshot(many_buttons(5), max_chars=10)
+    assert snapshot.truncated is True
+    assert snapshot.omitted_lines == 5
+    assert "truncated" in snapshot.text

@@ -25,3 +25,13 @@ class PageNode(BaseModel):
     @property
     def is_interactive(self) -> bool:
         return self.agent_id is not None
+
+
+class Snapshot(BaseModel):
+    """The page as text, cut to fit the size budget (SPEC.md R1.2)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    text: str
+    truncated: bool
+    omitted_lines: int = 0

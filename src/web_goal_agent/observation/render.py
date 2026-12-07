@@ -11,15 +11,42 @@ Example output::
 
 import json
 
-from web_goal_agent.observation.models import PageNode
+from web_goal_agent.observation.models import PageNode, Snapshot
 
 # Longest name or value shown on one line, so a single huge paragraph
 # can't crowd everything else out of the snapshot.
 MAX_TEXT_CHARS = 300
 
 
+def render_snapshot(nodes: list[PageNode], max_chars: int) -> Snapshot:
+    """Render ``nodes`` one per line, keeping the text within ``max_chars``.
+
+    Whole lines are kept from the top of the page until the budget runs
+    out. If anything is dropped, a closing note says how much, so the
+    model knows the page continues.
+    """
+    lines = [render_node(node) for node in nodes]
+    full_text = "\n".join(lines)
+    if len(full_text) <= max_chars:
+        return Snapshot(text=full_text, truncated=False)
+
+    kept: list[str] = []
+    used = 0
+    for index, line in enumerate(lines):
+        note = _truncation_note(len(lines) - index)
+        # +1 for the newline before the line, and room for the note after it.
+        if used + len(line) + 1 + len(note) > max_chars:
+            break
+        kept.append(line)
+        used += len(line) + 1
+
+    omitted = len(lines) - len(kept)
+    text = "\n".join([*kept, _truncation_note(omitted)])
+    return Snapshot(text=text, truncated=True, omitted_lines=omitted)
+
+
 def render_nodes(nodes: list[PageNode]) -> str:
-    """Render ``nodes`` one per line, in order."""
+    """Render ``nodes`` one per line, in order, with no size limit."""
     return "\n".join(render_node(node) for node in nodes)
 
 
@@ -39,6 +66,10 @@ def render_node(node: PageNode) -> str:
     if node.disabled:
         parts.append("disabled")
     return " ".join(parts)
+
+
+def _truncation_note(omitted_lines: int) -> str:
+    return f"... (snapshot truncated: {omitted_lines} more lines not shown)"
 
 
 def _quote(text: str) -> str:
