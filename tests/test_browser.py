@@ -26,6 +26,16 @@ def test_goto_works_after_a_failed_load(browser: Browser, pages_url: str) -> Non
     assert browser.page.title() == "Simple page"
 
 
+def test_new_session_starts_with_empty_storage(browser: Browser, pages_url: str) -> None:
+    """R7 groundwork: a new session has no localStorage or history from the previous one."""
+    browser.goto(f"{pages_url}/state.html")
+    browser.page.evaluate("localStorage.setItem('saved', 'Blue Mug')")
+    browser.new_session()
+    assert browser.page.url == "about:blank"
+    browser.goto(f"{pages_url}/state.html")
+    assert browser.page.inner_text("#saved") == "nothing"
+
+
 def test_page_is_unavailable_before_start() -> None:
     """Using the page outside a `with` block raises a clear BrowserError."""
     with pytest.raises(BrowserError, match="not running"):

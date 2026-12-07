@@ -4,38 +4,23 @@ Tests never touch live websites (SPEC.md N5). Fixture pages live in
 ``tests/pages`` and are served from a local HTTP server on a free port.
 """
 
-import threading
 from collections.abc import Iterator
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import BrowserConfig
+from web_goal_agent.sites import serve_directory
 
 PAGES_DIR = Path(__file__).parent / "pages"
-
-
-class QuietHandler(SimpleHTTPRequestHandler):
-    """Serves files without printing a log line for every request."""
-
-    def log_message(self, format: str, *args: Any) -> None:
-        pass
 
 
 @pytest.fixture(scope="session")
 def pages_url() -> Iterator[str]:
     """Base URL of the local server that serves ``tests/pages``."""
-    handler = partial(QuietHandler, directory=str(PAGES_DIR))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
-    server.server_close()
+    with serve_directory(PAGES_DIR) as base_url:
+        yield base_url
 
 
 @pytest.fixture(scope="session")

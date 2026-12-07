@@ -26,11 +26,12 @@ def verdict(passed: bool, reason: str = "Checked against the page.") -> ToolCall
 class FakeChatModel:
     """A ChatModel that replays scripted replies and remembers every request.
 
-    Each scripted reply is a ToolCall, or a string for a text-only reply
-    with no tool call. Running out of replies fails the test loudly.
+    Each scripted reply is a ToolCall, a string for a text-only reply with
+    no tool call, or an exception to raise (e.g. ProviderError). Running out
+    of replies fails the test loudly.
     """
 
-    replies: list[ToolCall | str]
+    replies: list[ToolCall | str | Exception]
     provider: str = "fake"
     model: str = "fake-model"
     accepts_images: bool = False
@@ -49,6 +50,8 @@ class FakeChatModel:
         if not self.replies:
             raise AssertionError("FakeChatModel ran out of scripted replies")
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         served = self.served_model or self.model
         call = ModelCall(
             provider=self.provider,

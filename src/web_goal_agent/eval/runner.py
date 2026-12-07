@@ -1,0 +1,167 @@
+"""Run eval tasks and decide each one's final outcome (SPEC.md R7, R4).
+
+The runner serves the test sites locally, then for each task starts a
+fresh browser context (no cookies or storage from earlier tasks), runs the
+agent, and evaluates the task's success checks on what the agent left
+behind.
+
+The final outcome follows SPEC.md R4: a run counts as ``success`` only if
+the agent finished with a verified answer *and* every success check passed.
+If the agent claimed success but a check failed, it's ``false_success``.
+Other outcomes (gave_up, step_budget...) are kept as they are.
+
+A provider or browser error stops only that task; it's recorded and the
+suite moves on (typed outcomes for these come in M4).
+"""
+
+import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from web_goal_agent.agent.loop import Agent
+from web_goal_agent.agent.models import Outcome, RunResult, Step
+from web_goal_agent.browser import Browser, BrowserError
+from web_goal_agent.config import AgentConfig
+from web_goal_agent.eval.checks import CheckResult, run_checks
+from web_goal_agent.eval.tasks import Task
+from web_goal_agent.providers.base import ChatModel, ProviderError, TokenUsage
+from web_goal_agent.sites import serve_directory
+
+
+class TaskResult(BaseModel):
+    """How one task went, with everything the report needs (SPEC.md R7.4)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    task: str
+    site: str
+    goal: str
+    outcome: Outcome | None
+    agent_outcome: Outcome | None = None
+    answer: str | None = None
+    reason: str = ""
+    checks: tuple[CheckResult, ...] = ()
+    error: str | None = None
+    steps: int = 0
+    duration_s: float = 0.0
+    tokens: TokenUsage = TokenUsage()
+    cost_usd: float | None = 0.0
+    model_calls: int = 0
+    fallback_calls: int = 0
+    served_models: tuple[str, ...] = ()
+    run_dir: Path
+
+    @property
+    def succeeded(self) -> bool:
+        return self.outcome is Outcome.SUCCESS
+
+
+class EvalResult(BaseModel):
+    """All task results from one eval run."""
+
+    model_config = ConfigDict(frozen=True)
+
+    started_at: datetime
+    provider: str
+    model: str
+    eval_dir: Path
+    results: tuple[TaskResult, ...]
+
+
+def run_eval(
+    tasks: list[Task],
+    config: AgentConfig,
+    model: ChatModel,
+    eval_dir: Path,
+    on_task_done: Callable[[TaskResult], None] | None = None,
+    on_step: Callable[[Step], None] | None = None,
+) -> EvalResult:
+    """Run ``tasks`` one after another and return every result."""
+    started_at = datetime.now()
+    results: list[TaskResult] = []
+    with serve_directory(config.eval.sites_dir) as base_url, Browser(config.browser) as browser:
+        for task in tasks:
+            run_dir = eval_dir / task.name
+            run_dir.mkdir(parents=True, exist_ok=True)
+            browser.new_session()
+            result = run_task(task, config, model, browser, base_url, run_dir, on_step)
+            results.append(result)
+            if on_task_done is not None:
+                on_task_done(result)
+    return EvalResult(
+        started_at=started_at,
+        provider=model.provider,
+        model=model.model,
+        eval_dir=eval_dir,
+        results=tuple(results),
+    )
+
+
+def run_task(
+    task: Task,
+    config: AgentConfig,
+    model: ChatModel,
+    browser: Browser,
+    base_url: str,
+    run_dir: Path,
+    on_step: Callable[[Step], None] | None = None,
+) -> TaskResult:
+    """Run one task in ``browser`` and check the result."""
+    task_config = _with_task_budget(config, task)
+    started = time.perf_counter()
+    try:
+        agent = Agent(browser, model, task_config, run_dir, on_step=on_step)
+        run = agent.run(task.goal, f"{base_url}/{task.start}")
+    except (ProviderError, BrowserError) as error:
+        return TaskResult(
+            task=task.name,
+            site=task.site,
+            goal=task.goal,
+            outcome=None,
+            error=str(error),
+            duration_s=time.perf_counter() - started,
+            run_dir=run_dir,
+        )
+
+    checks = tuple(run_checks(task.success, run.answer, browser, base_url))
+    outcome, reason = final_outcome(run, checks)
+    return TaskResult(
+        task=task.name,
+        site=task.site,
+        goal=task.goal,
+        outcome=outcome,
+        agent_outcome=run.outcome,
+        answer=run.answer,
+        reason=reason,
+        checks=checks,
+        steps=len(run.steps),
+        duration_s=time.perf_counter() - started,
+        tokens=run.total_tokens,
+        cost_usd=run.total_cost_usd,
+        model_calls=sum(len(step.model_calls) for step in run.steps),
+        fallback_calls=run.fallback_calls,
+        served_models=run.served_models,
+        run_dir=run_dir,
+    )
+
+
+def final_outcome(run: RunResult, checks: tuple[CheckResult, ...]) -> tuple[Outcome, str]:
+    """The task's outcome: the agent's claim of success must also pass every check (R4)."""
+    if run.outcome is not Outcome.SUCCESS:
+        return run.outcome, run.reason
+    failed = [check for check in checks if not check.passed]
+    if not failed:
+        return Outcome.SUCCESS, ""
+    first = failed[0]
+    detail = f" ({first.detail})" if first.detail else ""
+    return Outcome.FALSE_SUCCESS, f"Success check failed: {first.check}{detail}"
+
+
+def _with_task_budget(config: AgentConfig, task: Task) -> AgentConfig:
+    if task.max_steps is None:
+        return config
+    agent = config.agent.model_copy(update={"max_steps": task.max_steps})
+    return config.model_copy(update={"agent": agent})
