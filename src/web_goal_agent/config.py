@@ -86,7 +86,7 @@ class OllamaConfig(BaseModel):
 
     model: str
     think: bool = True
-    context_tokens: int = Field(default=16_384, gt=0)
+    context_tokens: int = Field(default=8_192, gt=0)
     send_screenshot: bool = False
     timeout_s: float = Field(default=300, gt=0)
 

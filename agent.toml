@@ -21,7 +21,7 @@ provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider ove
 [providers.ollama]
 model = "qwen3:8b"           # must be pulled first: ollama pull qwen3:8b
 think = true                 # let the model reason before choosing (slower, better)
-context_tokens = 16384       # Ollama's default context is too small for a page snapshot
+context_tokens = 8192        # room for a full snapshot, tools, history and thinking; fits an 8 GB GPU
 send_screenshot = false      # most small local models can't read images (R9.3)
 timeout_s = 300
 

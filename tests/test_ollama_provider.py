@@ -135,5 +135,5 @@ def test_chat_sends_think_and_context_settings() -> None:
     model = OllamaChatModel(CONFIG, client=SimpleNamespace(chat=chat))  # type: ignore[arg-type]
     response = model.chat(REQUEST)
     assert sent["think"] is True
-    assert sent["options"] == {"num_ctx": 16_384}
+    assert sent["options"] == {"num_ctx": 8_192}
     assert response.tool_call == ToolCall(name="back", arguments={})
