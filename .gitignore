@@ -22,3 +22,6 @@ models/
 
 # Agent runs, traces and screenshots
 runs/
+
+# Private study notes
+study/
