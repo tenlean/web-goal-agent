@@ -9,6 +9,11 @@ viewport_height = 800
 [observation]
 max_chars = 6000         # size budget for the text snapshot (R1.2)
 
+[agent]
+max_steps = 20           # stop with step_budget after this many steps; --max-steps overrides
+history_steps = 5        # how many recent steps the model sees each step (R3.2)
+runs_dir = "runs"        # each run gets a folder here for its screenshots
+
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
 

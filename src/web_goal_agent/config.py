@@ -35,6 +35,16 @@ class ObservationConfig(BaseModel):
     max_chars: int = Field(default=6_000, gt=0)
 
 
+class LoopConfig(BaseModel):
+    """Limits and memory for the agent loop (SPEC.md R3)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_steps: int = Field(default=20, gt=0)
+    history_steps: int = Field(default=5, ge=0)
+    runs_dir: Path = Path("runs")
+
+
 class ModelConfig(BaseModel):
     """Which model provider the agent uses (SPEC.md R9.2)."""
 
@@ -96,6 +106,7 @@ class AgentConfig(BaseModel):
 
     browser: BrowserConfig = BrowserConfig()
     observation: ObservationConfig = ObservationConfig()
+    agent: LoopConfig = LoopConfig()
     model: ModelConfig = ModelConfig()
     providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}
