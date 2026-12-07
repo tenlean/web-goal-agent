@@ -67,12 +67,26 @@ class AnthropicConfig(BaseModel):
     timeout_s: float = Field(default=120, gt=0)
 
 
+class OllamaConfig(BaseModel):
+    """Settings for a local model served by Ollama. The server address comes from
+    the OLLAMA_HOST environment variable (default http://localhost:11434)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    think: bool = True
+    context_tokens: int = Field(default=16_384, gt=0)
+    send_screenshot: bool = False
+    timeout_s: float = Field(default=300, gt=0)
+
+
 class ProvidersConfig(BaseModel):
     """Per-provider settings. A provider's section is only needed if it's used."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     anthropic: AnthropicConfig | None = None
+    ollama: OllamaConfig | None = None
 
 
 class AgentConfig(BaseModel):

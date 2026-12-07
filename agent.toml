@@ -12,6 +12,13 @@ max_chars = 6000         # size budget for the text snapshot (R1.2)
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
 
+[providers.ollama]
+model = "qwen3:8b"           # must be pulled first: ollama pull qwen3:8b
+think = true                 # let the model reason before choosing (slower, better)
+context_tokens = 16384       # Ollama's default context is too small for a page snapshot
+send_screenshot = false      # most small local models can't read images (R9.3)
+timeout_s = 300
+
 [providers.anthropic]
 model = "claude-opus-5-5"    # --model overrides
 max_tokens = 16000
