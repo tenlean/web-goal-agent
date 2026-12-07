@@ -6,6 +6,7 @@ saved as JSON. The model sees each action as a separate tool (see
 ``tools.py``).
 """
 
+import json
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -14,6 +15,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    def describe(self) -> str:
+        """The action as a short call, e.g. `type(element_id=2, text="mug", submit=true)`."""
+        arguments = self.model_dump()
+        action_name = arguments.pop("type")
+        rendered = ", ".join(
+            f"{name}={json.dumps(value, ensure_ascii=False)}" for name, value in arguments.items()
+        )
+        return f"{action_name}({rendered})"
 
 
 class NavigateAction(_Action):
@@ -140,3 +150,8 @@ class ActionResult(BaseModel):
     @classmethod
     def failure(cls, error: ActionError, message: str) -> "ActionResult":
         return cls(ok=False, error=error, message=message)
+
+    def describe(self) -> str:
+        """One line for the model, e.g. `ok: Clicked [5]` or `element_not_found: ...`."""
+        status = "ok" if self.ok else str(self.error)
+        return f"{status}: {self.message}" if self.message else status
