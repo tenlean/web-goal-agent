@@ -7,6 +7,7 @@ instead of somewhere in the middle of a run.
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -34,6 +35,71 @@ class ObservationConfig(BaseModel):
     max_chars: int = Field(default=6_000, gt=0)
 
 
+class LoopConfig(BaseModel):
+    """Limits and memory for the agent loop (SPEC.md R3)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_steps: int = Field(default=20, gt=0)
+    history_steps: int = Field(default=5, ge=0)
+    max_verification_failures: int = Field(default=2, gt=0)
+    runs_dir: Path = Path("runs")
+
+
+class ModelConfig(BaseModel):
+    """Which model provider the agent uses (SPEC.md R9.2)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["anthropic", "ollama"] = "ollama"
+
+
+class ModelPrice(BaseModel):
+    """Price of one model in US dollars per million tokens (SPEC.md R9.4)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
+    cache_read_per_mtok: float = Field(ge=0)
+    cache_write_per_mtok: float = Field(ge=0)
+
+
+class AnthropicConfig(BaseModel):
+    """Settings for Claude through the Anthropic API."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    max_tokens: int = Field(default=16_000, gt=0)
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    refusal_fallback: bool = True
+    send_screenshot: bool = False
+    timeout_s: float = Field(default=120, gt=0)
+
+
+class OllamaConfig(BaseModel):
+    """Settings for a local model served by Ollama. The server address comes from
+    the OLLAMA_HOST environment variable (default http://localhost:11434)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    think: bool = True
+    context_tokens: int = Field(default=8_192, gt=0)
+    send_screenshot: bool = False
+    timeout_s: float = Field(default=300, gt=0)
+
+
+class ProvidersConfig(BaseModel):
+    """Per-provider settings. A provider's section is only needed if it's used."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    anthropic: AnthropicConfig | None = None
+    ollama: OllamaConfig | None = None
+
+
 class AgentConfig(BaseModel):
     """The whole contents of ``agent.toml``."""
 
@@ -41,6 +107,10 @@ class AgentConfig(BaseModel):
 
     browser: BrowserConfig = BrowserConfig()
     observation: ObservationConfig = ObservationConfig()
+    agent: LoopConfig = LoopConfig()
+    model: ModelConfig = ModelConfig()
+    providers: ProvidersConfig = ProvidersConfig()
+    pricing: dict[str, ModelPrice] = {}
 
 
 def load_config(path: Path) -> AgentConfig:

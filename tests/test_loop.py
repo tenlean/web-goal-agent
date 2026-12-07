@@ -1,0 +1,246 @@
+"""Tests for the agent loop, driven by a scripted fake model (R3.1, R3.2, R4, R9.4)."""
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from tests.fakes import FakeChatModel, tool, verdict
+from web_goal_agent.actions.models import ActionError, ClickAction, FinishAction
+from web_goal_agent.agent.loop import NO_TOOL_CALL_MESSAGE, Agent, new_run_dir
+from web_goal_agent.agent.models import Outcome, RunResult, Step
+from web_goal_agent.browser import Browser
+from web_goal_agent.config import AgentConfig, LoopConfig
+from web_goal_agent.providers.base import ToolCall
+
+# Element IDs on tests/pages/actions.html (checked in test_snapshot_ids_used_here_are_right).
+COUNT_BUTTON = 2
+SEARCH_BOX = 3
+
+
+def run_agent(
+    browser: Browser,
+    pages_url: str,
+    tmp_path: Path,
+    replies: list[ToolCall | str],
+    **loop_settings: int,
+) -> tuple[RunResult, FakeChatModel]:
+    model = FakeChatModel(replies=replies)
+    config = AgentConfig(agent=LoopConfig(**loop_settings))
+    agent = Agent(browser, model, config, run_dir=tmp_path)
+    result = agent.run("Click the count button once", f"{pages_url}/actions.html")
+    return result, model
+
+
+def test_snapshot_ids_used_here_are_right(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """Guards the element-ID constants above against changes to the fixture page."""
+    _, model = run_agent(browser, pages_url, tmp_path, [tool("give_up", reason="x")])
+    prompt = model.requests[0].user_text
+    assert f'[{COUNT_BUTTON}] button "Count"' in prompt
+    assert f'[{SEARCH_BOX}] textbox "Search"' in prompt
+
+
+def test_successful_run_acts_then_finishes(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R3.1/R4: observe → decide → act repeats until `finish` ends the run as success."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [
+            tool("click", element_id=COUNT_BUTTON),
+            tool("finish", answer="Clicked once"),
+            verdict(passed=True),
+        ],
+    )
+    assert result.outcome is Outcome.SUCCESS
+    assert result.answer == "Clicked once"
+    assert [step.action for step in result.steps] == [
+        ClickAction(element_id=COUNT_BUTTON),
+        FinishAction(answer="Clicked once"),
+    ]
+    assert result.steps[0].result.ok
+    assert browser.page.inner_text("#clicks") == "1"
+
+
+def test_give_up_ends_the_run_with_the_reason(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4: `give_up` ends the run as gave_up, keeping the model's reason."""
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("give_up", reason="No such product exists")]
+    )
+    assert result.outcome is Outcome.GAVE_UP
+    assert result.reason == "No such product exists"
+
+
+def test_step_budget_stops_the_run(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R4: reaching max_steps ends the run as step_budget."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("scroll", direction="down")] * 3,
+        max_steps=3,
+    )
+    assert result.outcome is Outcome.STEP_BUDGET
+    assert len(result.steps) == 3
+    assert result.reason == "Reached the limit of 3 steps."
+
+
+def test_errors_are_recorded_and_shown_to_the_model(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R2.2/R2.3/R3.2: a bad element ID, a bad call and a text-only reply don't stop the
+    run; each is recorded and appears in the next prompt."""
+    result, model = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [
+            tool("click", element_id=99),
+            tool("click"),
+            "I think I should click the button.",
+            tool("finish", answer="done"),
+            verdict(passed=True),
+        ],
+    )
+    errors = [step.result.error for step in result.steps[:3]]
+    assert errors == [
+        ActionError.ELEMENT_NOT_FOUND,
+        ActionError.INVALID_ACTION,
+        ActionError.NO_ACTION,
+    ]
+    assert result.steps[2].reasoning == "I think I should click the button."
+    assert result.steps[2].result.message == NO_TOOL_CALL_MESSAGE
+
+    last_prompt = model.requests[3].user_text
+    assert "1. click(element_id=99) -> element_not_found" in last_prompt
+    assert "2. (no action) -> invalid_action: Invalid call to `click`" in last_prompt
+    assert "3. (no action) -> no_action" in last_prompt
+
+
+def test_notes_from_extract_appear_in_later_prompts(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R3.2: notes saved with `extract` are shown at every later step."""
+    _, model = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [
+            tool("extract", note="The counter starts at 0"),
+            tool("finish", answer="0"),
+            verdict(passed=True),
+        ],
+    )
+    assert "Notes you saved: none" in model.requests[0].user_text
+    assert "- The counter starts at 0" in model.requests[1].user_text
+
+
+def test_only_recent_steps_are_shown(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R3.2: the model sees only the last `history_steps` steps."""
+    _, model = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("scroll", direction="down")] * 4
+        + [tool("finish", answer="done"), verdict(passed=True)],
+        history_steps=2,
+    )
+    prompt = model.requests[4].user_text
+    assert "3. scroll" in prompt
+    assert "4. scroll" in prompt
+    assert "2. scroll" not in prompt
+
+
+def test_each_step_has_a_screenshot(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R1.3: a screenshot is saved in the run folder at every step."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("scroll", direction="down"), tool("finish", answer="done"), verdict(passed=True)],
+    )
+    paths = [step.screenshot_path for step in result.steps]
+    assert paths == [tmp_path / "step-001.png", tmp_path / "step-002.png"]
+    assert all(path is not None and path.exists() for path in paths)
+
+
+def test_every_step_records_its_model_call(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R9.4: each step records provider, model, tokens, latency and cost, and the run totals
+    add them up."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("scroll", direction="down"), tool("finish", answer="done"), verdict(passed=True)],
+    )
+    for step in result.steps:
+        assert step.model_call.provider == "fake"
+        assert step.model_call.served_model == "fake-model"
+        assert step.model_call.tokens.input_tokens == 100
+        assert step.model_call.latency_ms == 5
+    # Two decision calls plus one verification call.
+    assert result.total_tokens.input_tokens == 300
+    assert result.total_cost_usd == pytest.approx(0.003)
+    assert result.fallback_calls == 0
+    assert result.served_models == ("fake-model",)
+
+
+def test_fallback_answers_are_counted(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R9.4: steps answered by a fallback model are flagged and counted."""
+    model = FakeChatModel(
+        replies=[tool("finish", answer="done"), verdict(passed=True)],
+        served_model="claude-opus-4-8",
+    )
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert result.steps[0].model_call.fallback_used is True
+    # Both the decision and the verification were served by the fallback model.
+    assert result.fallback_calls == 2
+    assert result.served_models == ("claude-opus-4-8",)
+
+
+def test_screenshot_is_sent_only_to_models_that_accept_images(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R9.3: images go to the model only when its provider is set to accept them."""
+    model = FakeChatModel(
+        replies=[tool("finish", answer="done"), verdict(passed=True)], accepts_images=True
+    )
+    Agent(browser, model, AgentConfig(), run_dir=tmp_path).run("goal", f"{pages_url}/actions.html")
+    image = model.requests[0].image_png
+    assert image is not None and image.startswith(b"\x89PNG")
+
+    text_only = FakeChatModel(replies=[tool("finish", answer="done"), verdict(passed=True)])
+    Agent(browser, text_only, AgentConfig(), run_dir=tmp_path).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert text_only.requests[0].image_png is None
+
+
+def test_step_callback_sees_each_step(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R3.1: the caller is told about each step as it happens (used for live CLI output)."""
+    seen: list[Step] = []
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("finish", answer="x"), verdict(passed=True)]
+    )
+    Agent(browser, model, AgentConfig(), run_dir=tmp_path, on_step=seen.append).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert [step.number for step in seen] == [1, 2]
+
+
+def test_new_run_dir_is_unique_and_readable(tmp_path: Path) -> None:
+    """R6.1 groundwork: each run gets its own folder named after the time and goal."""
+    now = datetime(2026, 12, 8, 14, 25, 1)
+    first = new_run_dir(tmp_path, "Buy a Blue Mug!", now)
+    second = new_run_dir(tmp_path, "Buy a Blue Mug!", now)
+    assert first.name == "20261208-142501-buy-a-blue-mug"
+    assert second.name == "20261208-142501-buy-a-blue-mug-2"
+    assert first.is_dir() and second.is_dir()

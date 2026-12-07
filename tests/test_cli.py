@@ -75,11 +75,13 @@ def test_snapshot_missing_config_exits_with_error(tmp_path: Path) -> None:
 
 def test_flags_override_config() -> None:
     """N2: command-line flags take priority over agent.toml."""
-    config = apply_overrides(AgentConfig(), headed=True, max_chars=123)
+    config = apply_overrides(AgentConfig(), headed=True, max_chars=123, max_steps=7)
     assert config.browser.headless is False
     assert config.observation.max_chars == 123
+    assert config.agent.max_steps == 7
 
 
 def test_no_flags_leave_config_unchanged() -> None:
     """N2: without flags the config file's values are used as they are."""
-    assert apply_overrides(AgentConfig(), headed=False, max_chars=None) == AgentConfig()
+    unchanged = apply_overrides(AgentConfig(), headed=False, max_chars=None, max_steps=None)
+    assert unchanged == AgentConfig()
