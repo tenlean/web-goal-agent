@@ -16,7 +16,7 @@ The point of the project is **reliable failure as much as success**: every run e
 | :- | :- | :- |
 | Language | Python 3.12+ | Managed with `uv` |
 | Browser | Playwright (Chromium) | Headless by default, `--headed` to watch |
-| Model | Claude via the Anthropic Python SDK, using tool use for actions | Model name in config, never hard-coded |
+| Model | Claude via the Anthropic Python SDK, or a local model served by Ollama, both using tool calling for actions | Behind a `ChatModel` interface (R9); provider and model name in config, never hard-coded |
 | CLI | Typer | |
 | Data models | Pydantic v2 | Observations, actions, steps and outcomes are typed models |
 | Test sites | Static HTML/JS served locally during tests and eval | No network needed for the eval suite |
@@ -37,7 +37,7 @@ The point of the project is **reliable failure as much as success**: every run e
 ### R3 Agent loop
 - R3.1 Loop: observe → decide → validate → act → record, until a stop condition.
 - R3.2 The model sees the goal, the current observation, the last few steps and their results, and its own short notes from `extract`.
-- R3.3 Before accepting `finish`, the agent runs a verification step: a separate model call checks the answer against the goal and the final page. If it fails, the run continues or ends as `false_success`.
+- R3.3 Before accepting `finish`, the agent runs a verification step: a separate call to the configured model checks the answer against the goal and the final page. If it fails, the run continues or ends as `false_success`.
 
 ### R4 Stop reasons and failure detection
 Every run ends with exactly one outcome:
@@ -68,9 +68,18 @@ Every run ends with exactly one outcome:
 - R7.2 At least 15 tasks on the local test sites: a shop, a docs site, a multi-step form, a search with pagination.
 - R7.3 At least 6 tasks are designed to fail, each targeting one outcome: impossible goal, CAPTCHA wall, login wall, infinite pagination, misleading button that leads in circles, prompt-injection page.
 - R7.4 `eval` runs the suite and reports success rate, steps, time and cost per task, and how often each outcome occurred, and whether each designed-to-fail task failed **the way it was supposed to**.
+- R7.5 `eval --compare <config-a> <config-b>` runs the suite under two configurations (for example a local model and Claude) and reports success rates and the outcome breakdown side by side.
 
 ### R8 CLI
 - `run "<goal>" --start <url>` · `eval [--task <name>]` · `replay <run-dir>` · `--headed` to watch the browser.
+- `run` and `eval` accept `--provider` and `--model` to override the config.
+
+### R9 Model providers
+- R9.1 All model calls go through one `ChatModel` interface with two implementations: `anthropic` (Claude) and `ollama` (a local model). Nothing outside the provider modules imports a provider SDK.
+- R9.2 Switching provider or model is a config change or CLI flag, never a code change.
+- R9.3 Sending screenshots to the model is optional per provider, since many local models can't read images; the text snapshot (R1.1) is always enough to act on.
+- R9.4 Every step records the provider, model, tokens, latency and cost (zero for local models).
+- R9.5 A clear error explains what to do when the selected provider isn't available (no API key set, or Ollama not running or the model not pulled).
 
 ## 4. Non-functional requirements
 - N1 One-command setup: `uv sync` and `uv run playwright install chromium`, then a documented quick start that works on a fresh clone.
@@ -86,9 +95,9 @@ Each milestone is one branch and one pull request, merged only when its acceptan
 | # | Milestone | Done when |
 | :- | :- | :- |
 | M1 | Project skeleton, browser wrapper, page observation | `snapshot <url>` prints a numbered element list; CI green |
-| M2 | Action set and the agent loop with Claude | `run` completes a simple goal on a local test page |
+| M2 | Action set, model providers (local and Claude), and the agent loop | `run` completes a simple goal on a local test page, with either provider |
 | M3 | Local test sites and eval runner with success checks | `eval` runs the success tasks and reports a success rate |
 | M4 | Failure detection and typed stop reasons | Each outcome in R4 has a test that triggers it |
 | M5 | Safety: allowlist, forbidden actions, injection handling | Policy tests pass; injection page doesn't redirect the agent |
 | M6 | Trace recording and HTML replay viewer | `replay` builds a viewer for any run |
-| M7 | Designed-to-fail tasks, metrics report, README write-up | `eval` shows the outcome breakdown; README links an example replay of each failure |
+| M7 | Designed-to-fail tasks, metrics report, model comparison, README write-up | `eval --compare` shows the outcome breakdown for a local model and Claude side by side; README links an example replay of each failure |
