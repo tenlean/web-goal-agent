@@ -7,6 +7,7 @@ instead of somewhere in the middle of a run.
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -34,6 +35,25 @@ class ObservationConfig(BaseModel):
     max_chars: int = Field(default=6_000, gt=0)
 
 
+class ModelConfig(BaseModel):
+    """Which model provider the agent uses (SPEC.md R9.2)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["anthropic", "ollama"] = "ollama"
+
+
+class ModelPrice(BaseModel):
+    """Price of one model in US dollars per million tokens (SPEC.md R9.4)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
+    cache_read_per_mtok: float = Field(ge=0)
+    cache_write_per_mtok: float = Field(ge=0)
+
+
 class AgentConfig(BaseModel):
     """The whole contents of ``agent.toml``."""
 
@@ -41,6 +61,8 @@ class AgentConfig(BaseModel):
 
     browser: BrowserConfig = BrowserConfig()
     observation: ObservationConfig = ObservationConfig()
+    model: ModelConfig = ModelConfig()
+    pricing: dict[str, ModelPrice] = {}
 
 
 def load_config(path: Path) -> AgentConfig:

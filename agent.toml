@@ -8,3 +8,35 @@ viewport_height = 800
 
 [observation]
 max_chars = 6000         # size budget for the text snapshot (R1.2)
+
+[model]
+provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
+
+# Prices in US dollars per million tokens, used to report cost per step (R9.4).
+# Models without an entry are reported with an unknown cost. Local models cost $0.
+# Source: Anthropic's published API prices; check them when adding a model.
+# Cache writes are priced at 1.25x input (5-minute cache).
+[pricing."claude-opus-5-5"]
+input_per_mtok = 4.00
+output_per_mtok = 20.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 5.00
+
+# Possible targets of the refusal fallback (see [providers.anthropic]).
+[pricing."claude-opus-5"]
+input_per_mtok = 5.00
+output_per_mtok = 25.00
+cache_read_per_mtok = 0.50
+cache_write_per_mtok = 6.25
+
+[pricing."claude-opus-4-8"]
+input_per_mtok = 5.00
+output_per_mtok = 25.00
+cache_read_per_mtok = 0.50
+cache_write_per_mtok = 6.25
+
+[pricing."claude-sonnet-5-5"]
+input_per_mtok = 2.00
+output_per_mtok = 10.00
+cache_read_per_mtok = 0.20
+cache_write_per_mtok = 2.50
