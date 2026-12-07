@@ -1,0 +1,10 @@
+# web-goal-agent configuration. Secrets never go here: see .env.example.
+
+[browser]
+headless = true          # --headed on the command line shows the browser
+timeout_ms = 15000       # page load and action timeout
+viewport_width = 1280
+viewport_height = 800
+
+[observation]
+max_chars = 6000         # size budget for the text snapshot (R1.2)
