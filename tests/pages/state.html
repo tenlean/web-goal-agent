@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>State</title></head>
+<body>
+  <h1>Saved   items</h1>
+  <button onclick="localStorage.setItem('saved', 'Blue Mug')">Save</button>
+  <p>Saved: <span id="saved"></span></p>
+  <script>document.getElementById("saved").textContent = localStorage.getItem("saved") || "nothing";</script>
+</body>
+</html>
