@@ -54,6 +54,27 @@ class ModelPrice(BaseModel):
     cache_write_per_mtok: float = Field(ge=0)
 
 
+class AnthropicConfig(BaseModel):
+    """Settings for Claude through the Anthropic API."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    max_tokens: int = Field(default=16_000, gt=0)
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    refusal_fallback: bool = True
+    send_screenshot: bool = False
+    timeout_s: float = Field(default=120, gt=0)
+
+
+class ProvidersConfig(BaseModel):
+    """Per-provider settings. A provider's section is only needed if it's used."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    anthropic: AnthropicConfig | None = None
+
+
 class AgentConfig(BaseModel):
     """The whole contents of ``agent.toml``."""
 
@@ -62,6 +83,7 @@ class AgentConfig(BaseModel):
     browser: BrowserConfig = BrowserConfig()
     observation: ObservationConfig = ObservationConfig()
     model: ModelConfig = ModelConfig()
+    providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}
 
 

@@ -12,6 +12,14 @@ max_chars = 6000         # size budget for the text snapshot (R1.2)
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
 
+[providers.anthropic]
+model = "claude-opus-5-5"    # --model overrides
+max_tokens = 16000
+effort = "medium"            # low | medium | high | xhigh | max
+refusal_fallback = true      # retry refused requests on Anthropic's default fallback model
+send_screenshot = false      # also send each step's screenshot (costs more tokens)
+timeout_s = 120
+
 # Prices in US dollars per million tokens, used to report cost per step (R9.4).
 # Models without an entry are reported with an unknown cost. Local models cost $0.
 # Source: Anthropic's published API prices; check them when adding a model.
