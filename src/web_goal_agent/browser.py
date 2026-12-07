@@ -1,0 +1,92 @@
+"""A small wrapper around Playwright's Chromium.
+
+The rest of the agent talks to this class instead of to Playwright
+directly, so browser start-up, shutdown and error handling live in one
+place. It uses Playwright's synchronous API: the agent does one thing at a
+time, so async would add complexity without any benefit.
+"""
+
+from types import TracebackType
+from typing import Self
+
+from playwright.sync_api import Browser as PlaywrightBrowser
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, Playwright, sync_playwright
+
+from web_goal_agent.config import BrowserConfig
+
+
+class BrowserError(Exception):
+    """Raised when the browser can't start or a page can't be loaded."""
+
+
+class Browser:
+    """One Chromium instance with a single open page.
+
+    Use it as a context manager so the browser is always closed::
+
+        with Browser(config) as browser:
+            browser.goto("http://localhost:8000")
+    """
+
+    def __init__(self, config: BrowserConfig) -> None:
+        self._config = config
+        self._playwright: Playwright | None = None
+        self._browser: PlaywrightBrowser | None = None
+        self._page: Page | None = None
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def start(self) -> None:
+        """Launch Chromium and open a blank page."""
+        self._playwright = sync_playwright().start()
+        try:
+            self._browser = self._playwright.chromium.launch(headless=self._config.headless)
+        except PlaywrightError as error:
+            self.close()
+            raise BrowserError(
+                "Could not launch Chromium. Run `uv run playwright install chromium` first.\n"
+                f"Details: {error.message}"
+            ) from error
+        context = self._browser.new_context(
+            viewport={
+                "width": self._config.viewport_width,
+                "height": self._config.viewport_height,
+            }
+        )
+        context.set_default_timeout(self._config.timeout_ms)
+        self._page = context.new_page()
+
+    def close(self) -> None:
+        """Close the browser and stop Playwright. Safe to call more than once."""
+        if self._browser is not None:
+            self._browser.close()
+            self._browser = None
+        if self._playwright is not None:
+            self._playwright.stop()
+            self._playwright = None
+        self._page = None
+
+    @property
+    def page(self) -> Page:
+        """The open page. Raises if the browser hasn't been started."""
+        if self._page is None:
+            raise BrowserError("The browser is not running; use it inside a `with` block.")
+        return self._page
+
+    def goto(self, url: str) -> None:
+        """Load ``url`` and wait until the page has finished loading."""
+        try:
+            self.page.goto(url, wait_until="load")
+        except PlaywrightError as error:
+            raise BrowserError(f"Could not load {url}: {error.message}") from error
