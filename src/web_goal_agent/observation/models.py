@@ -1,5 +1,7 @@
 """Typed models for what the agent sees on a page."""
 
+from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -35,3 +37,15 @@ class Snapshot(BaseModel):
     text: str
     truncated: bool
     omitted_lines: int = 0
+
+
+class Observation(BaseModel):
+    """Everything the agent records about the page at one step (SPEC.md R1)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    url: str
+    title: str
+    nodes: tuple[PageNode, ...]
+    snapshot: Snapshot
+    screenshot_path: Path | None = None
