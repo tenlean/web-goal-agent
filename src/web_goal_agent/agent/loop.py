@@ -10,6 +10,10 @@ Each step:
 4. **act**: run it in the browser, or handle extract / finish / give_up;
 5. **record**: keep a Step with the action, result, reasoning and model call.
 
+A `finish` answer is checked by a separate verification call before it's
+accepted (R3.3). A rejected answer is shown to the model as an error so it
+can keep working; after too many rejections the run ends as false_success.
+
 Mistakes (no tool call, a bad element ID, a failed click) don't stop the run:
 they're recorded as the step's result, and the model sees them next step.
 The run stops when the model finishes or gives up, or the step budget runs out.
@@ -33,8 +37,9 @@ from web_goal_agent.actions.models import (
 )
 from web_goal_agent.actions.tools import InvalidActionError, action_tools, parse_action
 from web_goal_agent.actions.validate import validate_action
-from web_goal_agent.agent.models import Outcome, RunResult, Step
+from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
+from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig
 from web_goal_agent.observation.models import Observation
@@ -54,6 +59,16 @@ class _Stop:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class _Decision:
+    """What happened to the model's choice at one step."""
+
+    action: Action | None
+    result: ActionResult
+    stop: _Stop | None = None
+    verification: Verification | None = None
+
+
 @dataclass
 class _RunState:
     """What the loop remembers between steps."""
@@ -61,6 +76,7 @@ class _RunState:
     goal: str
     steps: list[Step]
     notes: list[str]
+    rejected_answers: int = 0
 
 
 class Agent:
@@ -106,20 +122,21 @@ class Agent:
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
 
         response = self._model.chat(self._request(state, observation, number))
-        action, result, stop = self._handle(response, observation, state)
+        decision = self._handle(response, observation, state)
 
         step = Step(
             number=number,
             url=observation.url,
             title=observation.title,
-            action=action,
-            result=result,
+            action=decision.action,
+            result=decision.result,
             reasoning=response.text,
             model_call=response.call,
+            verification=decision.verification,
             screenshot_path=screenshot_path,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
-        return step, stop
+        return step, decision.stop
 
     def _request(self, state: _RunState, observation: Observation, number: int) -> ChatRequest:
         history_size = self._config.agent.history_steps
@@ -143,37 +160,50 @@ class Agent:
 
     def _handle(
         self, response: ChatResponse, observation: Observation, state: _RunState
-    ) -> tuple[Action | None, ActionResult, _Stop | None]:
+    ) -> _Decision:
         """Validate the model's choice and carry it out."""
         if response.tool_call is None:
             message = REFUSED_MESSAGE if response.refused else NO_TOOL_CALL_MESSAGE
-            return None, ActionResult.failure(ActionError.NO_ACTION, message), None
+            return _Decision(None, ActionResult.failure(ActionError.NO_ACTION, message))
 
         try:
             action = parse_action(response.tool_call.name, response.tool_call.arguments)
         except InvalidActionError as error:
-            return None, ActionResult.failure(ActionError.INVALID_ACTION, str(error)), None
+            return _Decision(None, ActionResult.failure(ActionError.INVALID_ACTION, str(error)))
 
         invalid = validate_action(action, observation)
         if invalid is not None:
-            return action, invalid, None
+            return _Decision(action, invalid)
 
         if isinstance(action, ExtractAction):
             state.notes.append(action.note)
-            return action, ActionResult.success("Saved the note."), None
+            return _Decision(action, ActionResult.success("Saved the note."))
         if isinstance(action, GiveUpAction):
-            return (
-                action,
-                ActionResult.success("Gave up."),
-                _Stop(Outcome.GAVE_UP, reason=action.reason),
-            )
+            stop = _Stop(Outcome.GAVE_UP, reason=action.reason)
+            return _Decision(action, ActionResult.success("Gave up."), stop)
         if isinstance(action, FinishAction):
-            return (
-                action,
-                ActionResult.success("Finished."),
-                _Stop(Outcome.SUCCESS, answer=action.answer),
-            )
-        return action, execute_action(self._browser, action), None
+            return self._check_answer(action, observation, state)
+        return _Decision(action, execute_action(self._browser, action))
+
+    def _check_answer(
+        self, action: FinishAction, observation: Observation, state: _RunState
+    ) -> _Decision:
+        """Accept a finish only if verification passes (R3.3)."""
+        verification = verify_answer(
+            self._model, state.goal, action.answer, observation, state.notes
+        )
+        if verification.passed:
+            stop = _Stop(Outcome.SUCCESS, answer=action.answer)
+            return _Decision(action, ActionResult.success("Answer verified."), stop, verification)
+
+        state.rejected_answers += 1
+        result = ActionResult.failure(
+            ActionError.VERIFICATION_FAILED, f"The answer was rejected: {verification.reason}"
+        )
+        if state.rejected_answers < self._config.agent.max_verification_failures:
+            return _Decision(action, result, None, verification)
+        give_up = _Stop(Outcome.FALSE_SUCCESS, answer=action.answer, reason=verification.reason)
+        return _Decision(action, result, give_up, verification)
 
     def _result(self, state: _RunState, start_url: str, stop: _Stop) -> RunResult:
         return RunResult(

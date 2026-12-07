@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes import FakeChatModel, tool
+from tests.fakes import FakeChatModel, tool, verdict
 from web_goal_agent.actions.models import ActionError, ClickAction, FinishAction
 from web_goal_agent.agent.loop import NO_TOOL_CALL_MESSAGE, Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
@@ -48,7 +48,11 @@ def test_successful_run_acts_then_finishes(
         browser,
         pages_url,
         tmp_path,
-        [tool("click", element_id=COUNT_BUTTON), tool("finish", answer="Clicked once")],
+        [
+            tool("click", element_id=COUNT_BUTTON),
+            tool("finish", answer="Clicked once"),
+            verdict(passed=True),
+        ],
     )
     assert result.outcome is Outcome.SUCCESS
     assert result.answer == "Clicked once"
@@ -99,6 +103,7 @@ def test_errors_are_recorded_and_shown_to_the_model(
             tool("click"),
             "I think I should click the button.",
             tool("finish", answer="done"),
+            verdict(passed=True),
         ],
     )
     errors = [step.result.error for step in result.steps[:3]]
@@ -124,7 +129,11 @@ def test_notes_from_extract_appear_in_later_prompts(
         browser,
         pages_url,
         tmp_path,
-        [tool("extract", note="The counter starts at 0"), tool("finish", answer="0")],
+        [
+            tool("extract", note="The counter starts at 0"),
+            tool("finish", answer="0"),
+            verdict(passed=True),
+        ],
     )
     assert "Notes you saved: none" in model.requests[0].user_text
     assert "- The counter starts at 0" in model.requests[1].user_text
@@ -136,7 +145,8 @@ def test_only_recent_steps_are_shown(browser: Browser, pages_url: str, tmp_path:
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down")] * 4 + [tool("finish", answer="done")],
+        [tool("scroll", direction="down")] * 4
+        + [tool("finish", answer="done"), verdict(passed=True)],
         history_steps=2,
     )
     prompt = model.requests[4].user_text
@@ -151,7 +161,7 @@ def test_each_step_has_a_screenshot(browser: Browser, pages_url: str, tmp_path: 
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down"), tool("finish", answer="done")],
+        [tool("scroll", direction="down"), tool("finish", answer="done"), verdict(passed=True)],
     )
     paths = [step.screenshot_path for step in result.steps]
     assert paths == [tmp_path / "step-001.png", tmp_path / "step-002.png"]
@@ -167,27 +177,32 @@ def test_every_step_records_its_model_call(
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down"), tool("finish", answer="done")],
+        [tool("scroll", direction="down"), tool("finish", answer="done"), verdict(passed=True)],
     )
     for step in result.steps:
         assert step.model_call.provider == "fake"
         assert step.model_call.served_model == "fake-model"
         assert step.model_call.tokens.input_tokens == 100
         assert step.model_call.latency_ms == 5
-    assert result.total_tokens.input_tokens == 200
-    assert result.total_cost_usd == pytest.approx(0.002)
+    # Two decision calls plus one verification call.
+    assert result.total_tokens.input_tokens == 300
+    assert result.total_cost_usd == pytest.approx(0.003)
     assert result.fallback_calls == 0
     assert result.served_models == ("fake-model",)
 
 
 def test_fallback_answers_are_counted(browser: Browser, pages_url: str, tmp_path: Path) -> None:
     """R9.4: steps answered by a fallback model are flagged and counted."""
-    model = FakeChatModel(replies=[tool("finish", answer="done")], served_model="claude-opus-4-8")
+    model = FakeChatModel(
+        replies=[tool("finish", answer="done"), verdict(passed=True)],
+        served_model="claude-opus-4-8",
+    )
     result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
         "goal", f"{pages_url}/actions.html"
     )
     assert result.steps[0].model_call.fallback_used is True
-    assert result.fallback_calls == 1
+    # Both the decision and the verification were served by the fallback model.
+    assert result.fallback_calls == 2
     assert result.served_models == ("claude-opus-4-8",)
 
 
@@ -195,12 +210,14 @@ def test_screenshot_is_sent_only_to_models_that_accept_images(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:
     """R9.3: images go to the model only when its provider is set to accept them."""
-    model = FakeChatModel(replies=[tool("finish", answer="done")], accepts_images=True)
+    model = FakeChatModel(
+        replies=[tool("finish", answer="done"), verdict(passed=True)], accepts_images=True
+    )
     Agent(browser, model, AgentConfig(), run_dir=tmp_path).run("goal", f"{pages_url}/actions.html")
     image = model.requests[0].image_png
     assert image is not None and image.startswith(b"\x89PNG")
 
-    text_only = FakeChatModel(replies=[tool("finish", answer="done")])
+    text_only = FakeChatModel(replies=[tool("finish", answer="done"), verdict(passed=True)])
     Agent(browser, text_only, AgentConfig(), run_dir=tmp_path).run(
         "goal", f"{pages_url}/actions.html"
     )
@@ -210,7 +227,9 @@ def test_screenshot_is_sent_only_to_models_that_accept_images(
 def test_step_callback_sees_each_step(browser: Browser, pages_url: str, tmp_path: Path) -> None:
     """R3.1: the caller is told about each step as it happens (used for live CLI output)."""
     seen: list[Step] = []
-    model = FakeChatModel(replies=[tool("scroll", direction="down"), tool("finish", answer="x")])
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("finish", answer="x"), verdict(passed=True)]
+    )
     Agent(browser, model, AgentConfig(), run_dir=tmp_path, on_step=seen.append).run(
         "goal", f"{pages_url}/actions.html"
     )

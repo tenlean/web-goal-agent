@@ -17,6 +17,11 @@ def tool(name: str, **arguments: Any) -> ToolCall:
     return ToolCall(name=name, arguments=arguments)
 
 
+def verdict(passed: bool, reason: str = "Checked against the page.") -> ToolCall:
+    """Shorthand for a scripted verification reply."""
+    return tool("report_verdict", passed=passed, reason=reason)
+
+
 @dataclass
 class FakeChatModel:
     """A ChatModel that replays scripted replies and remembers every request.

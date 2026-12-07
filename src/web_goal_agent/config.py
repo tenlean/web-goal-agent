@@ -42,6 +42,7 @@ class LoopConfig(BaseModel):
 
     max_steps: int = Field(default=20, gt=0)
     history_steps: int = Field(default=5, ge=0)
+    max_verification_failures: int = Field(default=2, gt=0)
     runs_dir: Path = Path("runs")
 
 
