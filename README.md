@@ -42,6 +42,34 @@ text "Free shipping on all orders."
 [6] button "Checkout" disabled
 ```
 
+### Run the agent on a goal
+
+The agent runs on a local model through [Ollama](https://ollama.com) by default, so it's free
+and works offline:
+
+```bash
+ollama pull qwen3:8b
+
+# Serve the small test shop in another terminal
+uv run python -m http.server 8765 -d tests/pages
+
+uv run agent run "What is the price of the Blue Mug?" --start http://127.0.0.1:8765/shop/index.html
+```
+
+```
+Model: ollama / qwen3:8b
+[1] click(element_id=4) -> ok: Clicked [4]  (1,060 in / 195 out, 3.4s)
+[2] extract(note="The Blue Mug costs $12.50.") -> ok: Saved the note.  (1,052 in / 145 out, 2.5s)
+[3] finish(answer="The Blue Mug costs $12.50.") -> ok: Answer verified.  (1,085 in / 161 out, 2.8s)
+    verification passed: The answer correctly states the Blue Mug's price as $12.50, which is explicitly mentioned on the final product page.
+Outcome: success
+Answer: The Blue Mug costs $12.50.
+```
+
+To use Claude instead, set `ANTHROPIC_API_KEY` (see [`.env.example`](.env.example)) and add
+`--provider anthropic`. `--model`, `--max-steps` and `--headed` are also available.
+Screenshots of every step are saved under `runs/`.
+
 Settings live in [`agent.toml`](agent.toml); command-line flags override them.
 
 ## Development
