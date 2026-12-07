@@ -6,14 +6,18 @@ place. It uses Playwright's synchronous API: the agent does one thing at a
 time, so async would add complexity without any benefit.
 """
 
+from contextlib import suppress
 from types import TracebackType
 from typing import Self
 
 from playwright.sync_api import Browser as PlaywrightBrowser
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, Playwright, sync_playwright
+from playwright.sync_api import Frame, Page, Playwright, sync_playwright
 
 from web_goal_agent.config import BrowserConfig
+
+# How long to wait for Chromium's own error page after a failed load.
+ERROR_PAGE_WAIT_MS = 2_000
 
 
 class BrowserError(Exception):
@@ -86,7 +90,37 @@ class Browser:
 
     def goto(self, url: str) -> None:
         """Load ``url`` and wait until the page has finished loading."""
+        committed_urls: list[str] = []
+
+        def record_commit(frame: Frame) -> None:
+            if frame == self.page.main_frame:
+                committed_urls.append(frame.url)
+
+        self.page.on("framenavigated", record_commit)
         try:
             self.page.goto(url, wait_until="load")
         except PlaywrightError as error:
+            if not any(_is_error_page(committed) for committed in committed_urls):
+                self._wait_for_error_page()
             raise BrowserError(f"Could not load {url}: {error.message}") from error
+        finally:
+            self.page.remove_listener("framenavigated", record_commit)
+
+    def _wait_for_error_page(self) -> None:
+        """Let Chromium finish showing its error page after a failed load.
+
+        Chromium starts loading its own error page a moment after a load
+        fails. If we navigate again before that happens, the error page
+        interrupts the new navigation, so we wait for it here.
+        """
+        # Not every failure shows an error page (e.g. a timeout), so give up quietly.
+        with suppress(PlaywrightError):
+            self.page.wait_for_event(
+                "framenavigated",
+                predicate=lambda frame: _is_error_page(frame.url),
+                timeout=ERROR_PAGE_WAIT_MS,
+            )
+
+
+def _is_error_page(url: str) -> bool:
+    return url.startswith("chrome-error://")

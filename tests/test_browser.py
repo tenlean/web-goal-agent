@@ -18,6 +18,14 @@ def test_goto_unreachable_url_raises_browser_error(browser: Browser) -> None:
         browser.goto("http://127.0.0.1:1/unreachable")
 
 
+def test_goto_works_after_a_failed_load(browser: Browser, pages_url: str) -> None:
+    """A failed load doesn't leave the page in a state that breaks the next goto."""
+    with pytest.raises(BrowserError):
+        browser.goto("http://127.0.0.1:1/unreachable")
+    browser.goto(f"{pages_url}/simple.html")
+    assert browser.page.title() == "Simple page"
+
+
 def test_page_is_unavailable_before_start() -> None:
     """Using the page outside a `with` block raises a clear BrowserError."""
     with pytest.raises(BrowserError, match="not running"):
