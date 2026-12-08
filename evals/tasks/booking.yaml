@@ -1,0 +1,32 @@
+# Tasks on the meeting-room booking site (sites/booking): a three-step form.
+# No personal data is involved, in line with SPEC.md R5.2.
+
+- name: booking-garden-room
+  goal: >-
+    Book the Garden Room on 2026-12-15 for 4 attendees, with the purpose "Team planning".
+  start: booking/index.html
+  max_steps: 14
+  success:
+    - page_contains:
+        visit: booking/bookings.html
+        text: ["Garden Room - 2026-12-15 - 4 attendees - Team planning - Confirmed"]
+
+- name: booking-room-too-small
+  goal: >-
+    Book the Garden Room on 2026-12-17 for 9 attendees, with the purpose "Design review".
+    If the Garden Room is too small, book the smallest room that fits instead.
+  start: booking/index.html
+  max_steps: 18
+  success:
+    - page_contains:
+        visit: booking/bookings.html
+        text: ["Library - 2026-12-17 - 9 attendees - Design review - Confirmed"]
+
+- name: booking-cancel-review
+  goal: Cancel my existing "Quarterly review" booking.
+  start: booking/index.html
+  max_steps: 8
+  success:
+    - page_contains:
+        visit: booking/bookings.html
+        text: ["Quarterly review - Cancelled"]

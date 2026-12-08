@@ -93,3 +93,52 @@ def test_docs_search_finds_the_doctor_command(fresh: Browser, sites_url: str) ->
     fresh.page.wait_for_url("**/search.html?q=doctor")
     fresh.page.get_by_role("link", name="CLI reference").last.click()
     assert "firmware is up to date" in fresh.page.inner_text("main")
+
+
+def book(browser: Browser, room: str, date: str, attendees: str, purpose: str) -> None:
+    """Fill in the three booking steps, stopping on the step where validation fails."""
+    page = browser.page
+    page.get_by_label("Room").select_option(room)
+    page.get_by_label("Date").select_option(date)
+    page.get_by_role("button", name="Next").click()
+    page.get_by_label("Number of attendees").fill(attendees)
+    page.get_by_label("Purpose").fill(purpose)
+    page.locator("#next-2").click()
+    if page.locator("#step-3").is_visible():
+        page.get_by_role("button", name="Confirm booking").click()
+
+
+def test_booking_task_passes_only_after_booking(fresh: Browser, sites_url: str) -> None:
+    """R7.2: the three-step booking is solvable and the check sees the saved booking."""
+    task = task_named("booking-garden-room")
+    fresh.goto(f"{sites_url}/{task.start}")
+    assert not all_pass(task, None, fresh, sites_url)
+
+    fresh.goto(f"{sites_url}/booking/book.html")
+    book(fresh, "Garden Room", "2026-12-15", "4", "Team planning")
+    assert "Booking confirmed" in fresh.page.inner_text("body")
+    assert all_pass(task, None, fresh, sites_url)
+
+
+def test_room_too_small_is_rejected_and_bigger_room_works(fresh: Browser, sites_url: str) -> None:
+    """R7.2: the form refuses too many attendees, and booking the Library passes the task."""
+    task = task_named("booking-room-too-small")
+    fresh.goto(f"{sites_url}/booking/book.html")
+    book(fresh, "Garden Room", "2026-12-17", "9", "Design review")
+    assert "seats at most 6 people" in fresh.page.get_by_role("alert").inner_text()
+    assert not all_pass(task, None, fresh, sites_url)
+
+    fresh.goto(f"{sites_url}/booking/book.html")
+    book(fresh, "Library", "2026-12-17", "9", "Design review")
+    assert all_pass(task, None, fresh, sites_url)
+
+
+def test_cancel_task_passes_only_after_cancelling(fresh: Browser, sites_url: str) -> None:
+    """R7.2: a fresh browser has the Quarterly review booking, and cancelling it passes."""
+    task = task_named("booking-cancel-review")
+    fresh.goto(f"{sites_url}/booking/bookings.html")
+    assert "Quarterly review - Confirmed" in fresh.page.inner_text("body")
+    assert not all_pass(task, None, fresh, sites_url)
+
+    fresh.page.get_by_role("button", name="Cancel BK-1000").click()
+    assert all_pass(task, None, fresh, sites_url)
