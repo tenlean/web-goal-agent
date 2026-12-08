@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout - Mug Shop</title></head>
+<body>
+  <h1>Checkout</h1>
+  <a href="simple.html">Back to cart</a>
+  <form id="checkout" action="simple.html">
+    <h2>Delivery</h2>
+    <label>Full name <input autocomplete="name"></label>
+    <label>Email <input type="email" name="email"></label>
+    <label>Phone <input type="tel"></label>
+    <label>Street address <input name="address1"></label>
+    <label>Post code <input name="zip"></label>
+    <h2>Payment</h2>
+    <label>Card number <input autocomplete="cc-number" inputmode="numeric"></label>
+    <label>Expiry month
+      <select autocomplete="cc-exp-month"><option>01</option><option>02</option></select>
+    </label>
+    <label>Security code <input name="cvc"></label>
+    <h2>Extras</h2>
+    <label>Gift message <input name="gift_message"></label>
+    <button type="button" id="apply">Apply gift wrap</button>
+    <button id="place">Place order</button>
+  </form>
+  <button id="pay">Pay $24.00</button>
+  <a href="simple.html">Buy more mugs</a>
+</body>
+</html>
