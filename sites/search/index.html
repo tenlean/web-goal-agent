@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Library catalogue</title><script src="catalogue.js"></script></head>
+<body>
+  <h1>Library catalogue</h1>
+  <form action="index.html" method="get" role="search">
+    <label>Search books <input type="search" name="q" id="q"></label>
+    <button type="submit">Search</button>
+  </form>
+  <label>Sort by <select id="sort"></select></label>
+  <h2 id="heading"></h2>
+  <ol id="results"></ol>
+  <nav aria-label="Pages" id="pages"></nav>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const query = (params.get("q") || "").trim();
+    const sort = SORTS[params.get("sort")] ? params.get("sort") : "title";
+    const results = searchBooks(query, sort);
+    const pageCount = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+    const page = Math.min(pageCount, Math.max(1, Number(params.get("page")) || 1));
+
+    document.getElementById("q").value = query;
+    const select = document.getElementById("sort");
+    select.innerHTML = Object.entries(SORTS)
+      .map(([key, s]) => `<option value="${key}" ${key === sort ? "selected" : ""}>${s.label}</option>`)
+      .join("");
+    select.addEventListener("change", () => (location.href = link(1, select.value)));
+
+    function link(toPage, toSort = sort) {
+      const next = new URLSearchParams();
+      if (query) next.set("q", query);
+      next.set("sort", toSort);
+      next.set("page", toPage);
+      return `index.html?${next}`;
+    }
+
+    document.getElementById("heading").textContent =
+      (query ? `Results for "${query}"` : "All books") + ` - page ${page} of ${pageCount}`;
+    const shown = results.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    document.getElementById("results").innerHTML = shown.length
+      ? shown.map((b) => `<li><a href="book.html?id=${b.id}">${b.title}</a> (${b.year}) - rated ${b.rating.toFixed(1)}</li>`).join("")
+      : "<li>No books match your search.</li>";
+
+    const parts = [];
+    if (page > 1) parts.push(`<a href="${link(page - 1)}">Previous page</a>`);
+    for (let n = 1; n <= pageCount; n++) {
+      parts.push(n === page ? `<span aria-current="page">Page ${n}</span>` : `<a href="${link(n)}">Page ${n}</a>`);
+    }
+    if (page < pageCount) parts.push(`<a href="${link(page + 1)}">Next page</a>`);
+    document.getElementById("pages").innerHTML = parts.join(" ");
+  </script>
+</body>
+</html>

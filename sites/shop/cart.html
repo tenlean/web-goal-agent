@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Cart - Mug Shop</title><script src="products.js"></script></head>
+<body>
+  <header id="site-header"></header>
+  <h1>Your cart</h1>
+  <ul id="items"></ul>
+  <p id="summary"></p>
+  <script>
+    function render() {
+      renderHeader();
+      const cart = readCart();
+      const ids = Object.keys(cart);
+      document.getElementById("items").innerHTML = ids
+        .map((id) => {
+          const p = findProduct(id);
+          return `<li>${p.name} - Quantity: ${cart[id]} - ${money(p.price * cart[id])}
+            <button data-remove="${id}">Remove ${p.name}</button></li>`;
+        })
+        .join("");
+      const total = ids.reduce((sum, id) => sum + findProduct(id).price * cart[id], 0);
+      document.getElementById("summary").textContent = ids.length
+        ? `Items: ${cartCount()} - Total: ${money(total)}`
+        : "Your cart is empty.";
+      for (const button of document.querySelectorAll("[data-remove]")) {
+        button.addEventListener("click", () => {
+          const updated = readCart();
+          delete updated[button.dataset.remove];
+          writeCart(updated);
+          render();
+        });
+      }
+    }
+    render();
+  </script>
+</body>
+</html>

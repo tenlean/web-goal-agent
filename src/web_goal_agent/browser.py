@@ -62,6 +62,19 @@ class Browser:
                 "Could not launch Chromium. Run `uv run playwright install chromium` first.\n"
                 f"Details: {error.message}"
             ) from error
+        self.new_session()
+
+    def new_session(self) -> None:
+        """Replace the current page with one in a brand-new browser context.
+
+        A context is like a fresh browser profile: no cookies, no
+        localStorage, no history. The eval runner starts each task this way
+        so one task's cart can't leak into the next.
+        """
+        if self._browser is None:
+            raise BrowserError("The browser is not running; use it inside a `with` block.")
+        if self._page is not None:
+            self._page.context.close()
         context = self._browser.new_context(
             viewport={
                 "width": self._config.viewport_width,

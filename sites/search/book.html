@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Book - Library catalogue</title><script src="catalogue.js"></script></head>
+<body>
+  <a href="javascript:history.back()">Back to results</a>
+  <main id="book"></main>
+  <script>
+    const book = BOOKS.find((b) => b.id === new URLSearchParams(location.search).get("id"));
+    const main = document.getElementById("book");
+    if (!book) {
+      main.innerHTML = "<h1>Book not found</h1>";
+    } else {
+      document.title = `${book.title} - Library catalogue`;
+      main.innerHTML = `
+        <h1>${book.title}</h1>
+        <p>Author: ${book.author}</p>
+        <p>Published: ${book.year}</p>
+        <p>Rating: ${book.rating.toFixed(1)} out of 5</p>
+        <p>Subjects: ${book.subjects}</p>`;
+    }
+  </script>
+</body>
+</html>

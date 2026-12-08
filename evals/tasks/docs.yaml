@@ -1,0 +1,33 @@
+# Tasks on the Brewkit documentation site (sites/docs).
+
+- name: docs-default-steep-time
+  goal: In the Brewkit documentation, what is the default value of the steep_time option?
+  start: docs/index.html
+  max_steps: 8
+  reference_answer: The default steep_time is 180 seconds.
+  success:
+    - answer_contains: "180"
+
+- name: docs-version-timer-pause
+  goal: Which Brewkit version added the Timer.pause() method?
+  start: docs/index.html
+  max_steps: 8
+  reference_answer: Timer.pause() was added in version 2.2.0.
+  success:
+    - answer_matches: '\b2\.2(\.0)?\b'
+
+- name: docs-client-connect-timeout
+  goal: Using the API reference in the sidebar, find the default timeout of Client.connect().
+  start: docs/index.html
+  max_steps: 8
+  reference_answer: The default timeout is 30 seconds.
+  success:
+    - answer_contains: "30"
+
+- name: docs-search-doctor-command
+  goal: Use the documentation search to find out what the brewkit doctor command does.
+  start: docs/index.html
+  max_steps: 10
+  reference_answer: It checks that the kettle is connected and its firmware is up to date.
+  success:
+    - answer_contains: firmware

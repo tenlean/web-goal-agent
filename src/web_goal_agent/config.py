@@ -46,6 +46,15 @@ class LoopConfig(BaseModel):
     runs_dir: Path = Path("runs")
 
 
+class EvalConfig(BaseModel):
+    """Where the eval suite finds its tasks and test sites (SPEC.md R7)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tasks_dir: Path = Path("evals/tasks")
+    sites_dir: Path = Path("sites")
+
+
 class ModelConfig(BaseModel):
     """Which model provider the agent uses (SPEC.md R9.2)."""
 
@@ -108,6 +117,7 @@ class AgentConfig(BaseModel):
     browser: BrowserConfig = BrowserConfig()
     observation: ObservationConfig = ObservationConfig()
     agent: LoopConfig = LoopConfig()
+    eval: EvalConfig = EvalConfig()
     model: ModelConfig = ModelConfig()
     providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}

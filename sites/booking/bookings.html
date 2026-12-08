@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>My bookings</title><script src="booking.js"></script></head>
+<body>
+  <nav><a href="index.html">Room booking home</a> | <a href="book.html">Book a room</a></nav>
+  <h1>My bookings</h1>
+  <ul id="bookings"></ul>
+  <p id="status" role="status"></p>
+  <script>
+    function render() {
+      const bookings = readBookings();
+      document.getElementById("bookings").innerHTML = bookings
+        .map((b) => `<li>${describeBooking(b)}` +
+          (b.status === "Confirmed" ? ` <button data-cancel="${b.reference}">Cancel ${b.reference}</button>` : "") +
+          "</li>")
+        .join("");
+      for (const button of document.querySelectorAll("[data-cancel]")) {
+        button.addEventListener("click", () => {
+          const updated = readBookings().map((b) =>
+            b.reference === button.dataset.cancel ? { ...b, status: "Cancelled" } : b);
+          writeBookings(updated);
+          document.getElementById("status").textContent = `Booking ${button.dataset.cancel} cancelled.`;
+          render();
+        });
+      }
+    }
+    render();
+  </script>
+</body>
+</html>

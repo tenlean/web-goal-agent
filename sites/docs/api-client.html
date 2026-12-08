@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>API: Client - Brewkit docs</title><script src="docs.js"></script></head>
+<body>
+  <aside id="sidebar"></aside>
+  <main>
+    <h1>API: Client</h1>
+    <h2>Client.connect(address, timeout=30)</h2>
+    <p>Connects to the kettle at address. Gives up after timeout seconds; the default timeout is 30 seconds.</p>
+    <h2>Client.brew(cups=1)</h2>
+    <p>Starts brewing the given number of cups, up to max_cups.</p>
+    <h2>Client.status()</h2>
+    <p>Returns the current temperature and water level.</p>
+  </main>
+  <script>renderLayout();</script>
+</body>
+</html>

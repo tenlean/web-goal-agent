@@ -15,6 +15,10 @@ history_steps = 5        # how many recent steps the model sees each step (R3.2)
 max_verification_failures = 2  # rejected finish answers before the run ends as false_success
 runs_dir = "runs"        # each run gets a folder here for its screenshots
 
+[eval]
+tasks_dir = "evals/tasks"   # YAML task files (R7.1)
+sites_dir = "sites"         # static test sites, served locally during eval (N5)
+
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
 

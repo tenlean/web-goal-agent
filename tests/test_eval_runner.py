@@ -1,0 +1,177 @@
+"""Tests for running eval tasks and deciding their outcomes (R7, R4)."""
+
+from pathlib import Path
+
+import pytest
+
+from tests.fakes import FakeChatModel, tool, verdict
+from web_goal_agent.agent.models import Outcome
+from web_goal_agent.browser import Browser
+from web_goal_agent.config import AgentConfig, EvalConfig
+from web_goal_agent.eval.runner import TaskResult, run_eval, run_task
+from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
+from web_goal_agent.providers.base import ProviderError
+
+PAGES_DIR = Path(__file__).parent / "pages"
+COUNT_BUTTON = 2  # on actions.html; see test_loop.test_snapshot_ids_used_here_are_right
+
+CLICK_TASK = Task(
+    name="click-once",
+    goal="Click the count button once.",
+    start="actions.html",
+    success=(PageContains(page_contains=PageCheck(text=("Clicks: 1",))),),
+)
+
+
+def task(name: str, start: str = "actions.html", **fields: object) -> Task:
+    return CLICK_TASK.model_copy(update={"name": name, "start": start, **fields})
+
+
+def run_one(
+    browser: Browser, pages_url: str, tmp_path: Path, chosen: Task, replies: list[object]
+) -> TaskResult:
+    model = FakeChatModel(replies=replies)  # type: ignore[arg-type]
+    browser.new_session()
+    return run_task(chosen, AgentConfig(), model, browser, pages_url, tmp_path)
+
+
+def test_verified_answer_and_passing_checks_is_success(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4: success needs a verified finish and every check passing."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        CLICK_TASK,
+        [tool("click", element_id=COUNT_BUTTON), tool("finish", answer="Clicked"), verdict(True)],
+    )
+    assert result.outcome is Outcome.SUCCESS
+    assert result.succeeded
+    assert result.checks[0].passed
+    assert result.steps == 2
+    assert result.model_calls == 3
+
+
+def test_claimed_success_with_failing_check_is_false_success(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4: in eval, an agent success whose check fails becomes false_success."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        CLICK_TASK,
+        [tool("finish", answer="Clicked"), verdict(True)],
+    )
+    assert result.agent_outcome is Outcome.SUCCESS
+    assert result.outcome is Outcome.FALSE_SUCCESS
+    assert (
+        result.reason
+        == 'Success check failed: final page contains "Clicks: 1" (Missing: "Clicks: 1")'
+    )
+
+
+def test_other_outcomes_are_kept(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R4: gave_up stays gave_up; checks are still recorded for information."""
+    result = run_one(
+        browser, pages_url, tmp_path, CLICK_TASK, [tool("give_up", reason="Button missing")]
+    )
+    assert result.outcome is Outcome.GAVE_UP
+    assert result.reason == "Button missing"
+    assert [check.passed for check in result.checks] == [False]
+
+
+def test_task_step_budget_overrides_config(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.1: a task's max_steps replaces the configured step budget."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        task("tight", max_steps=2),
+        [tool("scroll", direction="down")] * 2,
+    )
+    assert result.outcome is Outcome.STEP_BUDGET
+    assert result.steps == 2
+
+
+def test_answer_checks_use_the_final_answer(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.1: answer checks see the agent's final answer."""
+    answer_task = task("answer", success=(AnswerContains(answer_contains="zero clicks"),))
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        answer_task,
+        [tool("finish", answer="There are ZERO   clicks."), verdict(True)],
+    )
+    assert result.outcome is Outcome.SUCCESS
+    assert result.answer == "There are ZERO   clicks."
+
+
+def test_unexpected_error_is_recorded_with_its_type(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.4: a bug in one task is recorded on that task, labelled as unexpected."""
+    result = run_one(browser, pages_url, tmp_path, CLICK_TASK, [RuntimeError("boom")])
+    assert result.outcome is None
+    assert result.error == "Unexpected RuntimeError: boom"
+
+
+def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser
+) -> None:
+    """R7/N5: tasks run against locally served sites, one task's error doesn't stop the
+    suite, and saved state doesn't leak from one task to the next."""
+    # run_eval launches its own browser, which can't coexist with the shared test
+    # browser in one thread, so it's given the shared one instead.
+    monkeypatch.setattr("web_goal_agent.eval.runner.Browser", lambda config: _Borrowed(browser))
+    saved_mug = PageContains(page_contains=PageCheck(visit="state.html", text=("Saved: Blue Mug",)))
+    nothing_saved = PageContains(
+        page_contains=PageCheck(visit="state.html", text=("Saved: nothing",))
+    )
+    save_task = task("save", start="state.html", success=(saved_mug,))
+    leak_check = task("no-leak", start="state.html", success=(nothing_saved,))
+    model = FakeChatModel(
+        replies=[
+            ProviderError("server overloaded"),
+            tool("click", element_id=1),  # the Save button on state.html
+            tool("finish", answer="Saved"),
+            verdict(True),
+            tool("finish", answer="Nothing saved"),
+            verdict(True),
+        ]
+    )
+    config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR))
+    done: list[TaskResult] = []
+
+    result = run_eval(
+        [task("broken"), save_task, leak_check], config, model, tmp_path, on_task_done=done.append
+    )
+
+    broken, saved, fresh = result.results
+    assert broken.outcome is None
+    assert broken.error == "server overloaded"
+    assert saved.outcome is Outcome.SUCCESS
+    assert fresh.outcome is Outcome.SUCCESS
+    assert [r.task for r in done] == ["broken", "save", "no-leak"]
+    assert (tmp_path / "save" / "step-001.png").exists()
+    assert result.provider == "fake"
+    assert result.model == "fake-model"
+
+
+class _Borrowed:
+    """Context manager that hands out an existing browser without closing it."""
+
+    def __init__(self, browser: Browser) -> None:
+        self._browser = browser
+
+    def __enter__(self) -> Browser:
+        return self._browser
+
+    def __exit__(self, *exc: object) -> None:
+        pass

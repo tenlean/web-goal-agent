@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Book a room</title><script src="booking.js"></script></head>
+<body>
+  <nav><a href="index.html">Room booking home</a> | <a href="bookings.html">My bookings</a></nav>
+  <h1>Book a room</h1>
+
+  <section id="step-1">
+    <h2>Step 1 of 3: Room and date</h2>
+    <label>Room <select id="room"></select></label>
+    <label>Date <select id="date"></select></label>
+    <button id="next-1">Next</button>
+  </section>
+
+  <section id="step-2" hidden>
+    <h2>Step 2 of 3: Meeting details</h2>
+    <label>Number of attendees <input id="attendees" type="number" min="1"></label>
+    <label>Purpose <input id="purpose" type="text"></label>
+    <p id="error" role="alert"></p>
+    <button id="back-2">Back</button>
+    <button id="next-2">Next</button>
+  </section>
+
+  <section id="step-3" hidden>
+    <h2>Step 3 of 3: Review</h2>
+    <p id="review"></p>
+    <button id="back-3">Back</button>
+    <button id="confirm">Confirm booking</button>
+  </section>
+
+  <section id="done" hidden>
+    <h2>Booking confirmed</h2>
+    <p id="confirmation"></p>
+    <a href="bookings.html">View my bookings</a>
+  </section>
+
+  <script>
+    const room = document.getElementById("room");
+    const date = document.getElementById("date");
+    room.innerHTML = ROOMS.map((r) => `<option>${r.name}</option>`).join("");
+    date.innerHTML = DATES.map((d) => `<option>${d}</option>`).join("");
+
+    function show(id) {
+      for (const section of document.querySelectorAll("section")) section.hidden = section.id !== id;
+    }
+
+    function details() {
+      return {
+        room: room.value,
+        date: date.value,
+        attendees: Number(document.getElementById("attendees").value),
+        purpose: document.getElementById("purpose").value.trim(),
+      };
+    }
+
+    document.getElementById("next-1").addEventListener("click", () => show("step-2"));
+    document.getElementById("back-2").addEventListener("click", () => show("step-1"));
+    document.getElementById("back-3").addEventListener("click", () => show("step-2"));
+
+    document.getElementById("next-2").addEventListener("click", () => {
+      const d = details();
+      const seats = ROOMS.find((r) => r.name === d.room).seats;
+      const error = document.getElementById("error");
+      if (!Number.isInteger(d.attendees) || d.attendees < 1) {
+        error.textContent = "Enter the number of attendees.";
+      } else if (d.attendees > seats) {
+        error.textContent = `The ${d.room} seats at most ${seats} people. Go back and choose a bigger room, or enter fewer attendees.`;
+      } else if (!d.purpose) {
+        error.textContent = "Enter the purpose of the meeting.";
+      } else {
+        error.textContent = "";
+        document.getElementById("review").textContent =
+          `${d.room} on ${d.date} for ${d.attendees} attendees. Purpose: ${d.purpose}.`;
+        show("step-3");
+      }
+    });
+
+    document.getElementById("confirm").addEventListener("click", () => {
+      const bookings = readBookings();
+      const booking = { reference: `BK-${1000 + bookings.length}`, ...details(), status: "Confirmed" };
+      writeBookings([...bookings, booking]);
+      document.getElementById("confirmation").textContent = describeBooking(booking);
+      show("done");
+    });
+  </script>
+</body>
+</html>

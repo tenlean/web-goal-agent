@@ -1,6 +1,7 @@
 """Command-line interface: ``agent <command>`` (SPEC.md R8)."""
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -10,6 +11,9 @@ from web_goal_agent.agent.loop import Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig, ConfigError, load_config
+from web_goal_agent.eval.report import format_report, write_results
+from web_goal_agent.eval.runner import TaskResult, run_eval
+from web_goal_agent.eval.tasks import TaskFileError, load_tasks, select_tasks
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ModelCall, ProviderError, ProviderUnavailableError
 from web_goal_agent.providers.factory import create_chat_model
@@ -108,6 +112,60 @@ def run(
         raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
 
 
+@app.command("eval")
+def eval_command(
+    task: Annotated[
+        str | None, typer.Option("--task", help="Run only the task with this name.")
+    ] = None,
+    config_path: ConfigOption = Path("agent.toml"),
+    provider: Annotated[
+        str | None,
+        typer.Option("--provider", help="Model provider: ollama or anthropic. Overrides config."),
+    ] = None,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Model name for the provider. Overrides config.")
+    ] = None,
+    headed: HeadedOption = False,
+    show_steps: Annotated[
+        bool, typer.Option("--steps", help="Also print every step of every task.")
+    ] = False,
+) -> None:
+    """Run the eval tasks on the local test sites and report the success rate."""
+    try:
+        config = apply_overrides(
+            load_config(config_path), headed=headed, max_chars=None, max_steps=None
+        )
+        tasks = select_tasks(load_tasks(config.eval.tasks_dir), task)
+        chat_model = create_chat_model(config, provider=provider, model=model)
+        chat_model.check_available()
+        eval_dir = new_run_dir(config.agent.runs_dir, "eval")
+        typer.echo(f"Model: {chat_model.provider} / {chat_model.model}")
+        typer.echo(f"Tasks: {len(tasks)} | Results folder: {eval_dir}\n")
+        result = run_eval(
+            tasks,
+            config,
+            chat_model,
+            eval_dir,
+            on_task_done=_task_printer(len(tasks)),
+            on_step=_print_step if show_steps else None,
+        )
+    except (
+        ConfigError,
+        TaskFileError,
+        ProviderUnavailableError,
+        BrowserError,
+        FileNotFoundError,
+    ) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=EXIT_ERROR) from error
+
+    typer.echo("")
+    typer.echo(format_report(result))
+    typer.echo(f"\nResults saved to {write_results(result)}")
+    if not all(task_result.succeeded for task_result in result.results):
+        raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
+
+
 def apply_overrides(
     config: AgentConfig, *, headed: bool, max_chars: int | None, max_steps: int | None
 ) -> AgentConfig:
@@ -159,6 +217,29 @@ def format_summary(result: RunResult, elapsed_s: float) -> str:
         lines.append(f"Fallback model answered {result.fallback_calls} of {total_calls} calls")
     lines.append(f"Screenshots: {result.run_dir}")
     return "\n".join(lines)
+
+
+def format_task_line(position: int, total: int, result: TaskResult) -> str:
+    """One line per finished task during an eval."""
+    outcome = "error" if result.outcome is None else str(result.outcome)
+    line = (
+        f"[{position}/{total}] {result.task}: {outcome} "
+        f"({result.steps} steps, {result.duration_s:.0f}s)"
+    )
+    if result.fallback_calls:
+        line += f" [fallback answered {result.fallback_calls} calls]"
+    return line
+
+
+def _task_printer(total: int) -> Callable[[TaskResult], None]:
+    finished = 0
+
+    def print_task(result: TaskResult) -> None:
+        nonlocal finished
+        finished += 1
+        typer.echo(format_task_line(finished, total, result))
+
+    return print_task
 
 
 def _print_step(step: Step) -> None:
