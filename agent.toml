@@ -13,6 +13,7 @@ max_chars = 6000         # size budget for the text snapshot (R1.2)
 max_steps = 20           # stop with step_budget after this many steps; --max-steps overrides
 history_steps = 5        # how many recent steps the model sees each step (R3.2)
 max_verification_failures = 2  # rejected finish answers before the run ends as false_success
+stuck_repeats = 3        # same page + same action this many times ends the run as stuck_loop
 runs_dir = "runs"        # each run gets a folder here for its screenshots
 
 [eval]

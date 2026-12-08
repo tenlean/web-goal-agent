@@ -38,7 +38,7 @@ from web_goal_agent.actions.models import (
 from web_goal_agent.actions.tools import InvalidActionError, action_tools, parse_action
 from web_goal_agent.actions.validate import validate_action
 from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
-from web_goal_agent.agent.monitor import RunMonitor, Stop
+from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser
@@ -122,6 +122,7 @@ class Agent:
             number=number,
             url=observation.url,
             title=observation.title,
+            page_fingerprint=page_fingerprint(observation),
             action=decision.action,
             result=decision.result,
             reasoning=response.text,

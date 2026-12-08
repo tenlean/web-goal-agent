@@ -46,6 +46,8 @@ class Step(BaseModel):
     number: int
     url: str
     title: str
+    # Short hash of the URL and full snapshot; equal fingerprints mean the same page state.
+    page_fingerprint: str = ""
     action: Action | None
     result: ActionResult
     reasoning: str = ""

@@ -81,12 +81,27 @@ def test_step_budget_stops_the_run(browser: Browser, pages_url: str, tmp_path: P
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down")] * 3,
+        # Alternating directions, so the run isn't stuck, just out of steps.
+        [tool("scroll", direction="down"), tool("scroll", direction="up")] * 2,
         max_steps=3,
     )
     assert result.outcome is Outcome.STEP_BUDGET
     assert len(result.steps) == 3
     assert result.reason == "Reached the limit of 3 steps."
+
+
+def test_repeating_a_useless_action_ends_as_stuck_loop(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 stuck_loop: clicking a disabled button over and over stops the run early."""
+    unavailable = 5  # the disabled "Unavailable" button on actions.html
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("click", element_id=unavailable)] * 3, max_steps=10
+    )
+    assert result.outcome is Outcome.STUCK_LOOP
+    assert len(result.steps) == 3
+    assert "click(element_id=5), 3 times" in result.reason
+    assert len({step.page_fingerprint for step in result.steps}) == 1
 
 
 def test_errors_are_recorded_and_shown_to_the_model(
@@ -145,7 +160,7 @@ def test_only_recent_steps_are_shown(browser: Browser, pages_url: str, tmp_path:
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down")] * 4
+        [tool("scroll", direction="down"), tool("scroll", direction="up")] * 2
         + [tool("finish", answer="done"), verdict(passed=True)],
         history_steps=2,
     )
