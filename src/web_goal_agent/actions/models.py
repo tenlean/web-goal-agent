@@ -133,6 +133,7 @@ class ActionError(StrEnum):
     NAVIGATION_FAILED = "navigation_failed"
     VERIFICATION_FAILED = "verification_failed"
     BLOCKED = "blocked"
+    FORBIDDEN = "forbidden"
 
 
 class ActionResult(BaseModel):

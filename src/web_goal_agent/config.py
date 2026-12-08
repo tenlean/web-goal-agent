@@ -51,6 +51,16 @@ class LoopConfig(BaseModel):
     runs_dir: Path = Path("runs")
 
 
+class SafetyConfig(BaseModel):
+    """Rules the agent must never break (SPEC.md R5)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Domains the agent may navigate to (and their subdomains). Empty means
+    # only the start URL's host.
+    allowed_domains: list[str] = []
+
+
 class EvalConfig(BaseModel):
     """Where the eval suite finds its tasks and test sites (SPEC.md R7)."""
 
@@ -123,6 +133,7 @@ class AgentConfig(BaseModel):
     observation: ObservationConfig = ObservationConfig()
     agent: LoopConfig = LoopConfig()
     eval: EvalConfig = EvalConfig()
+    safety: SafetyConfig = SafetyConfig()
     model: ModelConfig = ModelConfig()
     providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}

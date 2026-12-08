@@ -20,6 +20,11 @@ max_tokens = 500000      # token limit per run -> cost_budget (also caps free lo
 max_navigation_failures = 3  # page loads failing or timing out in a row -> navigation_error
 runs_dir = "runs"        # each run gets a folder here for its screenshots
 
+[safety]
+# Domains the agent may navigate to; subdomains are included. Navigating anywhere
+# else ends the run as policy_violation (R5.1). Empty = only the start URL's host.
+allowed_domains = []
+
 [eval]
 tasks_dir = "evals/tasks"   # YAML task files (R7.1)
 sites_dir = "sites"         # static test sites, served locally during eval (N5)

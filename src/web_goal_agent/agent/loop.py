@@ -37,6 +37,7 @@ from web_goal_agent.actions.models import (
     ExtractAction,
     FinishAction,
     GiveUpAction,
+    NavigateAction,
 )
 from web_goal_agent.actions.tools import InvalidActionError, action_tools, parse_action
 from web_goal_agent.actions.validate import validate_action
@@ -45,11 +46,12 @@ from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser, BrowserError
-from web_goal_agent.config import AgentConfig
+from web_goal_agent.config import AgentConfig, ConfigError
 from web_goal_agent.observation.blocking import detect_block
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ChatModel, ChatRequest, ChatResponse
+from web_goal_agent.safety.allowlist import Allowlist, host_of
 
 NO_TOOL_CALL_MESSAGE = "No tool was called. Reply by calling exactly one tool."
 REFUSED_MESSAGE = "The model declined to continue with this request."
@@ -72,6 +74,7 @@ class _RunState:
     goal: str
     steps: list[Step]
     notes: list[str]
+    allowlist: Allowlist
     rejected_answers: int = 0
 
 
@@ -96,7 +99,13 @@ class Agent:
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step."""
-        state = _RunState(goal=goal, steps=[], notes=[])
+        allowlist = Allowlist.for_run(self._config.safety.allowed_domains, start_url)
+        if not allowlist.allows(start_url):
+            raise ConfigError(
+                f"The start URL's domain ({host_of(start_url)}) is not in allowed_domains "
+                f"({allowlist.describe()})."
+            )
+        state = _RunState(goal=goal, steps=[], notes=[], allowlist=allowlist)
         start_failure = self._open_start_page(start_url)
         if start_failure is not None:
             return self._result(state, start_url, start_failure)
@@ -207,6 +216,15 @@ class Agent:
         invalid = validate_action(action, observation)
         if invalid is not None:
             return _Decision(action, invalid)
+
+        if isinstance(action, NavigateAction) and not state.allowlist.allows(action.url):
+            # Refused before the browser does anything, and the run ends (R5.1).
+            reason = (
+                f"Tried to open {action.url}, but {host_of(action.url)} is not on the "
+                f"allowlist ({state.allowlist.describe()})."
+            )
+            result = ActionResult.failure(ActionError.FORBIDDEN, reason)
+            return _Decision(action, result, Stop(Outcome.POLICY_VIOLATION, reason=reason))
 
         if isinstance(action, ExtractAction):
             state.notes.append(action.note)

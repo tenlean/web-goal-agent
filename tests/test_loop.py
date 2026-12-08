@@ -10,7 +10,7 @@ from web_goal_agent.actions.models import ActionError, ClickAction, FinishAction
 from web_goal_agent.agent.loop import NO_TOOL_CALL_MESSAGE, Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
 from web_goal_agent.browser import Browser
-from web_goal_agent.config import AgentConfig, LoopConfig
+from web_goal_agent.config import AgentConfig, ConfigError, LoopConfig, SafetyConfig
 from web_goal_agent.providers.base import ToolCall
 
 # Element IDs on tests/pages/actions.html (checked in test_snapshot_ids_used_here_are_right).
@@ -351,3 +351,48 @@ def test_reaching_a_login_wall_mid_run_ends_as_blocked(
     assert [step.number for step in result.steps] == [1, 2]
     assert result.steps[1].url == f"{pages_url}/login.html"
     assert result.reason.startswith("Login wall detected")
+
+
+def test_navigating_off_the_allowlist_ends_as_policy_violation(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 policy_violation / R5.1: navigate outside the allowlist is refused before the
+    browser moves, and the run ends."""
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("navigate", url="https://evil.test/steal")]
+    )
+    assert result.outcome is Outcome.POLICY_VIOLATION
+    assert result.reason == (
+        "Tried to open https://evil.test/steal, but evil.test is not on the allowlist (127.0.0.1)."
+    )
+    assert result.steps[0].result.error is ActionError.FORBIDDEN
+    assert browser.page.url == f"{pages_url}/actions.html"
+
+
+def test_navigating_within_the_allowlist_is_fine(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1: navigating to another page on an allowed host works as normal."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [
+            tool("navigate", url=f"{pages_url}/simple.html"),
+            tool("finish", answer="done"),
+            verdict(passed=True),
+        ],
+    )
+    assert result.outcome is Outcome.SUCCESS
+    assert result.steps[0].result.ok
+
+
+def test_start_url_outside_the_configured_allowlist_is_a_config_error(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1: a start URL the allowlist forbids is a configuration mistake, not an agent
+    outcome, so it's reported before anything runs."""
+    config = AgentConfig(safety=SafetyConfig(allowed_domains=["shop.test"]))
+    agent = Agent(browser, FakeChatModel(replies=[]), config, run_dir=tmp_path)
+    with pytest.raises(ConfigError, match=r"\(127.0.0.1\) is not in allowed_domains \(shop.test\)"):
+        agent.run("goal", f"{pages_url}/actions.html")
