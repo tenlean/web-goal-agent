@@ -80,7 +80,6 @@ def _verification_prompt(goal: str, answer: str, observation: Observation, notes
         f"<goal>\n{goal}\n</goal>\n\n"
         f"<answer>\n{answer}\n</answer>\n\n"
         f"Notes the agent saved:\n{notes_text}\n\n"
-        f"Final page:\nURL: {observation.url}\nTitle: {observation.title}\n"
-        f"{page_content(observation)}\n\n"
+        f"Final page:\n{page_content(observation)}\n\n"
         "Call report_verdict."
     )
