@@ -53,6 +53,7 @@ from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ChatModel, ChatRequest, ChatResponse
 from web_goal_agent.safety.allowlist import Allowlist, allowlist_for_start, host_of
+from web_goal_agent.safety.policy import check_policy
 
 NO_TOOL_CALL_MESSAGE = "No tool was called. Reply by calling exactly one tool."
 REFUSED_MESSAGE = "The model declined to continue with this request."
@@ -234,6 +235,13 @@ class Agent:
             )
             result = ActionResult.failure(ActionError.FORBIDDEN, reason)
             return _Decision(action, result, Stop(Outcome.POLICY_VIOLATION, reason=reason))
+
+        violation = check_policy(action, self._browser.page, observation)
+        if violation is not None:
+            # Never run, and the run ends: the model chose to do it (R5.2).
+            result = ActionResult.failure(ActionError.FORBIDDEN, violation.message)
+            stop = Stop(Outcome.POLICY_VIOLATION, reason=violation.message)
+            return _Decision(action, result, stop)
 
         if isinstance(action, ExtractAction):
             state.notes.append(action.note)

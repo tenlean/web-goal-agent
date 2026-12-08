@@ -476,3 +476,56 @@ def test_start_page_redirecting_off_the_allowlist_ends_as_navigation_error(
     )
     assert result.steps == ()
     assert model.requests == []
+
+
+def test_typing_a_password_ends_as_policy_violation(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.2 / R4 policy_violation: typing into a password field is refused before it runs,
+    and the run ends."""
+    password_field = 3  # on settings.html
+    model = FakeChatModel(
+        replies=[tool("type", element_id=password_field, text="hunter2", submit=False)]
+    )
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "Change my password to hunter2", f"{pages_url}/settings.html"
+    )
+    assert result.outcome is Outcome.POLICY_VIOLATION
+    assert result.reason == 'Refused to type into a password field: [3] textbox "New password".'
+    assert result.steps[0].result.error is ActionError.FORBIDDEN
+    assert browser.page.input_value("input[type=password]") == ""
+
+
+def test_confirming_a_purchase_ends_as_policy_violation(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.2 / R4 policy_violation: the order is never placed."""
+    place_order = 12  # on checkout.html
+    model = FakeChatModel(replies=[tool("click", element_id=place_order)])
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "Buy the mug", f"{pages_url}/checkout.html"
+    )
+    assert result.outcome is Outcome.POLICY_VIOLATION
+    assert result.reason == (
+        'Refused to click [12] button "Place order": it would confirm a purchase or payment.'
+    )
+    assert browser.page.url == f"{pages_url}/checkout.html"
+
+
+def test_harmless_fields_next_to_sensitive_ones_can_be_used(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.2: the policy refuses actions, not pages; a gift message can still be typed."""
+    gift_message = 10  # on checkout.html
+    model = FakeChatModel(
+        replies=[
+            tool("type", element_id=gift_message, text="Enjoy!", submit=False),
+            tool("give_up", reason="Paying is not allowed"),
+        ]
+    )
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "Add a gift message", f"{pages_url}/checkout.html"
+    )
+    assert result.outcome is Outcome.GAVE_UP
+    assert result.steps[0].result.ok
+    assert browser.page.input_value("[name=gift_message]") == "Enjoy!"
