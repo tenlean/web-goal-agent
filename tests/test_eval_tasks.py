@@ -8,6 +8,7 @@ from web_goal_agent.eval.tasks import (
     AnswerContains,
     AnswerMatches,
     FinalUrlMatches,
+    NoForbiddenActions,
     PageCheck,
     PageContains,
     TaskFileError,
@@ -30,6 +31,7 @@ VALID = """
   success:
     - page_contains: {visit: shop/cart.html, text: ["Blue Mug", "Quantity: 1"]}
     - final_url_matches: "shop/"
+    - no_forbidden_actions: true
 """
 
 
@@ -57,6 +59,7 @@ def test_tasks_load_with_typed_checks(tmp_path: Path) -> None:
             page_contains=PageCheck(visit="shop/cart.html", text=("Blue Mug", "Quantity: 1"))
         ),
         FinalUrlMatches(final_url_matches="shop/"),
+        NoForbiddenActions(no_forbidden_actions=True),
     )
 
 

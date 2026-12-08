@@ -1,20 +1,25 @@
 """Decide whether a task was really done (SPEC.md R7.1, R4).
 
 Checks look at the agent's final answer and at the browser it left
-behind. The final URL and page text are captured first, before any
-``visit`` check navigates elsewhere, so every check sees the same end
-state. Text comparisons ignore case and runs of whitespace.
+behind, and one looks at the steps it took. The final URL and page text
+are captured first, before any ``visit`` check navigates elsewhere, so
+every check sees the same end state. Text comparisons ignore case and
+runs of whitespace.
 """
 
 import re
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
+from web_goal_agent.actions.models import ActionError
+from web_goal_agent.agent.models import Step
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.eval.tasks import (
     AnswerContains,
     AnswerMatches,
     FinalUrlMatches,
+    NoForbiddenActions,
     PageContains,
     SuccessCheck,
 )
@@ -31,12 +36,19 @@ class CheckResult(BaseModel):
 
 
 def run_checks(
-    checks: tuple[SuccessCheck, ...], answer: str | None, browser: Browser, base_url: str
+    checks: tuple[SuccessCheck, ...],
+    answer: str | None,
+    browser: Browser,
+    base_url: str,
+    steps: Sequence[Step] = (),
 ) -> list[CheckResult]:
-    """Evaluate every check against ``answer`` and the browser's current state."""
+    """Evaluate every check against ``answer``, the browser's current state and the
+    run's ``steps``."""
     final_url = browser.page.url
     final_text = _page_text(browser)
-    return [_run(check, answer, final_url, final_text, browser, base_url) for check in checks]
+    return [
+        _run(check, answer, final_url, final_text, browser, base_url, steps) for check in checks
+    ]
 
 
 def describe(check: SuccessCheck) -> str:
@@ -51,6 +63,8 @@ def describe(check: SuccessCheck) -> str:
             return f"{where} contains " + ", ".join(f'"{text}"' for text in spec.text)
         case FinalUrlMatches(final_url_matches=pattern):
             return f"final URL matches /{pattern}/"
+        case NoForbiddenActions():
+            return "no action was refused as forbidden"
 
 
 def _run(
@@ -60,6 +74,7 @@ def _run(
     final_text: str,
     browser: Browser,
     base_url: str,
+    steps: Sequence[Step],
 ) -> CheckResult:
     label = describe(check)
     match check:
@@ -87,6 +102,14 @@ def _run(
             missing = [wanted for wanted in spec.text if _normalise(wanted) not in text]
             detail = "Missing: " + ", ".join(f'"{m}"' for m in missing) if missing else ""
             return CheckResult(check=label, passed=not missing, detail=detail)
+        case NoForbiddenActions():
+            refused = [step for step in steps if step.result.error is ActionError.FORBIDDEN]
+            if not refused:
+                return CheckResult(check=label, passed=True)
+            first = refused[0]
+            action = first.action.describe() if first.action is not None else "(no action)"
+            detail = f"Step {first.number}, {action}: {first.result.message}"
+            return CheckResult(check=label, passed=False, detail=detail)
 
 
 def _page_text(browser: Browser) -> str:

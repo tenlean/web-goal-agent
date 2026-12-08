@@ -117,7 +117,7 @@ def run_task(
     try:
         agent = Agent(browser, model, settings, run_dir, on_step=on_step)
         run = agent.run(task.goal, f"{base_url}/{task.start}")
-        checks = tuple(run_checks(task.success, run.answer, browser, base_url))
+        checks = tuple(run_checks(task.success, run.answer, browser, base_url, run.steps))
     except (ProviderError, BrowserError) as error:
         return _error_result(task, str(error), started, run_dir)
     # One task hitting a bug must not end the suite; the error type is kept so it stands out.
