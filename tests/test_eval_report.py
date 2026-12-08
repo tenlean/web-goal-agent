@@ -69,12 +69,15 @@ def result(tmp_path: Path) -> EvalResult:
 
 
 def test_summary_counts_successes_and_outcomes(result: EvalResult) -> None:
-    """R7.4: success rate and how often each outcome occurred, errors included."""
+    """R7.4: success rate over completed runs and how often each outcome occurred; errored
+    runs are counted separately, not as agent failures."""
     summary = summarise(result)
     assert summary.tasks == 4
+    assert summary.completed == 3
+    assert summary.errored == 1
     assert summary.successes == 1
-    assert summary.success_rate == 0.25
-    assert summary.outcome_counts == {"success": 1, "gave_up": 1, "false_success": 1, "error": 1}
+    assert summary.success_rate == pytest.approx(1 / 3)
+    assert summary.outcome_counts == {"success": 1, "gave_up": 1, "false_success": 1}
     assert summary.steps == 9
     assert summary.cost_usd == pytest.approx(0.04)
 
@@ -126,8 +129,8 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert "(fallback x2)" in lines[3]
     assert lines[5].split()[:3] == ["broken", "error", "-"]
     text = "\n".join(lines)
-    assert "Success rate: 1/4 (25.0%)" in text
-    assert "Outcomes: success 1, gave_up 1, false_success 1, error 1" in text
+    assert "Success rate: 1/3 completed (33.3%) | Errored: 1 of 4 (not counted in the rate)" in text
+    assert "Outcomes: success 1, gave_up 1, false_success 1" in text
     assert "Totals: 9 steps, 1m 20s, 9,000 in / 1,200 out tokens, cost $0.0400" in text
     assert (
         "Configured model: anthropic / claude-opus-5-5; "
@@ -136,7 +139,10 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert "Fallback model answered 2 of 12 calls, in tasks: cart" in text
     assert '- cart: false_success: Success check failed: answer contains "y" (Answer: z)' in text
     assert "- docs: gave_up: Not documented" in text
-    assert "- broken: error: server overloaded" in text
+    assert (
+        "Errored (not agent failures; rerun these with --task):\n- broken: server overloaded"
+        in text
+    )
 
 
 def test_results_json_has_summary_and_every_task(result: EvalResult) -> None:
@@ -144,7 +150,8 @@ def test_results_json_has_summary_and_every_task(result: EvalResult) -> None:
     path = write_results(result)
     data = json.loads(path.read_text())
     assert path.name == "results.json"
-    assert data["summary"]["success_rate"] == 0.25
+    assert data["summary"]["success_rate"] == pytest.approx(1 / 3)
+    assert data["summary"]["errored"] == 1
     assert data["model"] == "claude-opus-5-5"
     assert [task["task"] for task in data["results"]] == ["price", "cart", "docs", "broken"]
     assert data["results"][1]["fallback_calls"] == 2
@@ -153,3 +160,11 @@ def test_results_json_has_summary_and_every_task(result: EvalResult) -> None:
         "passed": False,
         "detail": "Answer: z",
     }
+
+
+def test_all_errored_run_has_no_success_rate(result: EvalResult) -> None:
+    """R7.4: if nothing completed, the rate is n/a rather than a misleading 0%."""
+    only_errors = result.model_copy(update={"results": (result.results[3],)})
+    summary = summarise(only_errors)
+    assert summary.success_rate is None
+    assert "Success rate: 0/0 completed (n/a) | Errored: 1 of 1" in format_report(only_errors)

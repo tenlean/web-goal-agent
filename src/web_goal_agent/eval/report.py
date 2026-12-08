@@ -5,6 +5,11 @@ cost in steps, time, tokens and dollars, and which models actually did the
 work. That last part matters when Claude's refusal fallback answers some
 calls with a different model: a comparison must not credit the configured
 model with another model's work.
+
+Errored runs (a provider outage, a harness bug) say nothing about the
+agent, so they are kept out of the success rate and the outcome counts,
+and shown as their own count right next to the rate. They are never
+dropped silently, and never counted as agent failures.
 """
 
 import json
@@ -27,8 +32,12 @@ class EvalSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     tasks: int
+    completed: int
+    errored: int
     successes: int
-    success_rate: float
+    # Successes out of completed runs; None if no run completed.
+    success_rate: float | None
+    # How each completed run ended; errored runs have no outcome.
     outcome_counts: dict[str, int]
     steps: int
     duration_s: float
@@ -43,15 +52,17 @@ class EvalSummary(BaseModel):
 def summarise(result: EvalResult) -> EvalSummary:
     """Add up the per-task results."""
     tasks = result.results
-    successes = sum(task.succeeded for task in tasks)
-    counts = Counter(_outcome_label(task) for task in tasks)
-    order = [str(outcome) for outcome in Outcome] + [ERROR_LABEL]
+    completed = [task for task in tasks if task.outcome is not None]
+    successes = sum(task.succeeded for task in completed)
+    counts = Counter(str(task.outcome) for task in completed)
     costs = [task.cost_usd for task in tasks]
     return EvalSummary(
         tasks=len(tasks),
+        completed=len(completed),
+        errored=len(tasks) - len(completed),
         successes=successes,
-        success_rate=successes / len(tasks) if tasks else 0.0,
-        outcome_counts={label: counts[label] for label in order if counts[label]},
+        success_rate=successes / len(completed) if completed else None,
+        outcome_counts={str(o): counts[str(o)] for o in Outcome if counts[str(o)]},
         steps=sum(task.steps for task in tasks),
         duration_s=sum(task.duration_s for task in tasks),
         tokens=sum((task.tokens for task in tasks), TokenUsage()),
@@ -76,10 +87,13 @@ def format_report(result: EvalResult) -> str:
     lines.insert(1, "  ".join("-" * width for width in widths))
 
     lines.append("")
-    lines.append(f"Success rate: {summary.successes}/{summary.tasks} ({summary.success_rate:.1%})")
+    lines.append(_success_line(summary))
     lines.append(
         "Outcomes: "
-        + ", ".join(f"{label} {count}" for label, count in summary.outcome_counts.items())
+        + (
+            ", ".join(f"{label} {count}" for label, count in summary.outcome_counts.items())
+            or "none"
+        )
     )
     lines.append(
         f"Totals: {summary.steps} steps, {_duration(summary.duration_s)}, "
@@ -97,12 +111,28 @@ def format_report(result: EvalResult) -> str:
         )
     else:
         lines.append("Fallback model answered no calls.")
-    failures = [task for task in result.results if not task.succeeded]
+    failures = [t for t in result.results if t.outcome is not None and not t.succeeded]
     if failures:
         lines.append("")
         lines.append("Not successful:")
-        lines.extend(f"- {task.task}: {_why(task)}" for task in failures)
+        lines.extend(
+            f"- {task.task}: {task.outcome}" + (f": {task.reason}" if task.reason else "")
+            for task in failures
+        )
+    errored = [task for task in result.results if task.outcome is None]
+    if errored:
+        lines.append("")
+        lines.append("Errored (not agent failures; rerun these with --task):")
+        lines.extend(f"- {task.task}: {task.error}" for task in errored)
     return "\n".join(lines)
+
+
+def _success_line(summary: EvalSummary) -> str:
+    rate = "n/a" if summary.success_rate is None else f"{summary.success_rate:.1%}"
+    line = f"Success rate: {summary.successes}/{summary.completed} completed ({rate})"
+    if summary.errored:
+        return line + f" | Errored: {summary.errored} of {summary.tasks} (not counted in the rate)"
+    return line + " | Errored: 0"
 
 
 def write_results(result: EvalResult) -> Path:
@@ -135,12 +165,6 @@ def _row(task: TaskResult) -> tuple[str, ...]:
 
 def _outcome_label(task: TaskResult) -> str:
     return ERROR_LABEL if task.outcome is None else str(task.outcome)
-
-
-def _why(task: TaskResult) -> str:
-    if task.error is not None:
-        return f"error: {task.error}"
-    return f"{task.outcome}: {task.reason}" if task.reason else str(task.outcome)
 
 
 def _cost(cost: float | None) -> str:

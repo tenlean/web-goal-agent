@@ -89,7 +89,7 @@ def test_eval_prints_progress_report_and_saves_results(
     assert "Tasks: 2" in result.output
     assert "[1/2] price: success (2 steps, 5s)" in result.output
     assert "[2/2] cart: success (2 steps, 5s)" in result.output
-    assert "Success rate: 2/2 (100.0%)" in result.output
+    assert "Success rate: 2/2 completed (100.0%) | Errored: 0" in result.output
     saved = list((project / "runs").glob("*-eval/results.json"))
     assert len(saved) == 1
 
@@ -101,7 +101,7 @@ def test_eval_exit_code_flags_unsuccessful_tasks(
     use_fakes(monkeypatch, {"price": Outcome.SUCCESS, "cart": Outcome.FALSE_SUCCESS})
     result = runner.invoke(app, ["eval"])
     assert result.exit_code == EXIT_NOT_SUCCESSFUL
-    assert "Success rate: 1/2 (50.0%)" in result.output
+    assert "Success rate: 1/2 completed (50.0%) | Errored: 0" in result.output
 
 
 def test_eval_task_option_runs_one_task(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
