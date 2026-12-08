@@ -58,17 +58,48 @@ uv run agent run "What is the price of the Blue Mug?" --start http://127.0.0.1:8
 
 ```
 Model: ollama / qwen3:8b
-[1] click(element_id=4) -> ok: Clicked [4]  (1,060 in / 195 out, 3.4s)
-[2] extract(note="The Blue Mug costs $12.50.") -> ok: Saved the note.  (1,052 in / 145 out, 2.5s)
-[3] finish(answer="The Blue Mug costs $12.50.") -> ok: Answer verified.  (1,085 in / 161 out, 2.8s)
-    verification passed: The answer correctly states the Blue Mug's price as $12.50, which is explicitly mentioned on the final product page.
+[1] finish(answer="The price of the Blue Mug is $12.50.") -> ok: Answer verified.  (1,269 in / 390 out, 9.1s)
+    verification passed: The answer is directly supported by the final page, which shows the Blue Mug priced at $12.50.
 Outcome: success
-Answer: The Blue Mug costs $12.50.
+Answer: The price of the Blue Mug is $12.50.
 ```
 
 To use Claude instead, set `ANTHROPIC_API_KEY` (see [`.env.example`](.env.example)) and add
 `--provider anthropic`. `--model`, `--max-steps` and `--headed` are also available.
 Screenshots of every step are saved under `runs/`.
+
+### Run the evaluation suite
+
+`agent eval` runs every task in [`evals/tasks/`](evals/tasks/) against four local test sites in
+[`sites/`](sites/): a shop with a cart, a documentation site, a three-step room-booking form and
+a paginated library catalogue. It serves the sites itself, so nothing else needs to be running.
+Each task starts in a fresh browser context, and counts as a success only if the agent's answer
+was verified *and* the task's programmatic checks pass. Otherwise a claimed success becomes
+`false_success`.
+
+```bash
+uv run agent eval                       # all tasks
+uv run agent eval --task shop-add-blue-mug
+```
+
+An excerpt from a run with qwen3:8b on an RTX 2070 Super:
+
+```
+Task                          Outcome        Checks  Steps  Time  Tokens in/out  Cost     Answered by
+----------------------------  -------------  ------  -----  ----  -------------  -------  -----------
+booking-garden-room           success        1/1     8      88s   10,001/4,077   $0.0000  qwen3:8b
+booking-room-too-small        step_budget    0/1     18     338s  22,304/14,772  $0.0000  qwen3:8b
+search-count-garden-books     false_success  0/1     5      154s  6,816/6,417    $0.0000  qwen3:8b
+shop-add-two-travel-mugs      success        1/1     4      27s   5,136/1,171    $0.0000  qwen3:8b
+...
+
+Success rate: 14/16 (87.5%)
+Outcomes: success 14, step_budget 1, false_success 1
+Totals: 64 steps, 16m 44s, 85,854 in / 42,833 out tokens, cost $0.0000
+```
+
+Full results for each run are saved as `runs/<timestamp>-eval/results.json`, with screenshots of
+every step.
 
 Settings live in [`agent.toml`](agent.toml); command-line flags override them.
 
