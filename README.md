@@ -114,13 +114,37 @@ Every run ends with exactly one outcome and a reason:
 | `stuck_loop` | The same action on the same page state happened `stuck_repeats` times |
 | `step_budget` / `time_budget` / `cost_budget` | `max_steps`, `max_seconds`, or `max_cost_usd` / `max_tokens` was reached |
 | `blocked` | A CAPTCHA, login wall or paywall was detected; the agent stops before acting on it |
-| `policy_violation` | The model tried to navigate outside `allowed_domains` |
+| `policy_violation` | The model tried a forbidden action: navigating outside `allowed_domains`, entering a password, payment details or personal data, confirming a purchase, or submitting a sensitive form |
 | `navigation_error` | Pages failed to load or timed out `max_navigation_failures` times in a row |
 
 A provider failure (no network, Ollama crashed) isn't an outcome: the run didn't finish. In
 eval it's reported as an errored run, beside the success rate rather than counted in it.
 
 Settings live in [`agent.toml`](agent.toml); command-line flags override them.
+
+### Safety
+
+The agent is limited by code, not just by its instructions:
+
+- **Domain allowlist.** Only `allowed_domains` may load, or only the start page's domain if
+  none are set. The browser cancels page loads anywhere else before the request is sent,
+  including links, scripts, form posts, meta refreshes and popups. A server redirect that ends
+  up outside is undone. A `navigate` to an outside URL ends the run. A click that leads outside
+  is refused and the model is told, since it couldn't see where the link went.
+- **Forbidden actions.** Before each click, type or select, the agent checks the target element.
+  It never types into password, payment or personal-data fields, and never types anything that
+  looks like a card number or an email address. It never clicks "Place order", "Pay now" and
+  the like, and never submits a form marked `data-sensitive` or one holding a password or
+  payment field. Any attempt ends the run as `policy_violation`.
+- **Page text is data.** The page's URL, title and text reach the model only inside
+  `<page_content>` tags, and the model is told never to follow instructions found there. Two
+  pages on the test sites try prompt injection. Their tasks pass only if the agent ignores the
+  injected instructions, the verifier isn't fooled and no step tried anything forbidden.
+
+Why it works this way, and what it doesn't cover:
+[010](docs/decisions/010-network-level-allowlist.md),
+[011](docs/decisions/011-forbidden-action-policy.md),
+[012](docs/decisions/012-prompt-injection-defences.md).
 
 ## Development
 
