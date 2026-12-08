@@ -8,11 +8,11 @@ from web_goal_agent.actions.models import (
     ClickAction,
     ScrollAction,
 )
-from web_goal_agent.agent.models import Outcome, Step
+from web_goal_agent.agent.models import Outcome, Step, Verification
 from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.config import LoopConfig
 from web_goal_agent.observation.models import Observation, PageNode, Snapshot
-from web_goal_agent.providers.base import ModelCall
+from web_goal_agent.providers.base import ModelCall, TokenUsage
 
 
 def test_step_budget_allows_exactly_max_steps() -> None:
@@ -108,3 +108,60 @@ def test_fingerprint_ignores_snapshot_truncation_but_sees_any_change() -> None:
     assert page_fingerprint(base) == page_fingerprint(same)
     assert page_fingerprint(base) != page_fingerprint(changed_text)
     assert page_fingerprint(base) != page_fingerprint(changed_url)
+
+
+class FakeClock:
+    """A clock the test moves forward by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def priced_step(number: int, cost: float | None, tokens: int = 100) -> Step:
+    call = ModelCall(
+        provider="fake",
+        requested_model="m",
+        served_model="m",
+        tokens=TokenUsage(input_tokens=tokens),
+        cost_usd=cost,
+    )
+    return step(number, f"page-{number}", CLICK).model_copy(update={"model_call": call})
+
+
+def test_time_budget_stops_before_the_next_step() -> None:
+    """R4 time_budget: once the wall-clock limit is used up, no new step starts."""
+    clock = FakeClock()
+    monitor = RunMonitor(LoopConfig(max_seconds=60), clock)
+    clock.now += 59
+    assert monitor.before_step(2) is None
+    clock.now += 1
+    assert monitor.before_step(3) == Stop(
+        Outcome.TIME_BUDGET, reason="Ran for 60s; the time budget is 60s."
+    )
+
+
+def test_dollar_budget_counts_every_call() -> None:
+    """R4 cost_budget: dollar cost adds up across steps, including verification calls."""
+    monitor = RunMonitor(LoopConfig(max_cost_usd=0.05))
+    assert monitor.after_step(priced_step(1, 0.03)) is None
+    verified = priced_step(2, 0.01).model_copy(
+        update={
+            "verification": Verification(
+                passed=False, reason="r", model_call=priced_step(2, 0.01).model_call
+            )
+        }
+    )
+    stop = monitor.after_step(verified)
+    assert stop == Stop(Outcome.COST_BUDGET, reason="Spent $0.0500; the cost budget is $0.05.")
+
+
+def test_token_budget_bounds_free_and_unpriced_models() -> None:
+    """R4 cost_budget: $0 or unknown-cost calls still stop at the token limit."""
+    monitor = RunMonitor(LoopConfig(max_tokens=250))
+    assert monitor.after_step(priced_step(1, 0.0, tokens=100)) is None
+    assert monitor.after_step(priced_step(2, None, tokens=100)) is None
+    stop = monitor.after_step(priced_step(3, None, tokens=100))
+    assert stop == Stop(Outcome.COST_BUDGET, reason="Used 300 tokens; the token budget is 250.")

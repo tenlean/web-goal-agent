@@ -44,6 +44,9 @@ class LoopConfig(BaseModel):
     history_steps: int = Field(default=5, ge=0)
     max_verification_failures: int = Field(default=2, gt=0)
     stuck_repeats: int = Field(default=3, ge=2)
+    max_seconds: float = Field(default=600, gt=0)
+    max_cost_usd: float = Field(default=1.00, gt=0)
+    max_tokens: int = Field(default=500_000, gt=0)
     runs_dir: Path = Path("runs")
 
 

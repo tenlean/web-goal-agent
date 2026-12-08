@@ -81,18 +81,20 @@ class Agent:
         config: AgentConfig,
         run_dir: Path,
         on_step: Callable[[Step], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._browser = browser
         self._model = model
         self._config = config
         self._run_dir = run_dir
         self._on_step = on_step
+        self._clock = clock
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step."""
         self._browser.goto(start_url)
         state = _RunState(goal=goal, steps=[], notes=[])
-        monitor = RunMonitor(self._config.agent)
+        monitor = RunMonitor(self._config.agent, self._clock)
 
         number = 0
         while True:

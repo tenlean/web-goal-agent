@@ -104,6 +104,42 @@ def test_repeating_a_useless_action_ends_as_stuck_loop(
     assert len({step.page_fingerprint for step in result.steps}) == 1
 
 
+def test_slow_run_ends_as_time_budget(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R4 time_budget: when the time limit passes, the run stops before the next step."""
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 200  # every reading is 200 s later, as if each step were slow
+        return now[0]
+
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("scroll", direction="up")]
+    )
+    config = AgentConfig(agent=LoopConfig(max_seconds=500))
+    result = Agent(browser, model, config, run_dir=tmp_path, clock=clock).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert result.outcome is Outcome.TIME_BUDGET
+    assert len(result.steps) == 2
+
+
+def test_expensive_run_ends_as_cost_budget(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 cost_budget: the run stops once its model calls have spent the budget."""
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("scroll", direction="up")] * 3,
+        cost_per_call=0.40,
+    )
+    config = AgentConfig(agent=LoopConfig(max_cost_usd=1.00))
+    result = Agent(browser, model, config, run_dir=tmp_path).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert result.outcome is Outcome.COST_BUDGET
+    assert len(result.steps) == 3
+    assert result.reason == "Spent $1.2000; the cost budget is $1.00."
+
+
 def test_errors_are_recorded_and_shown_to_the_model(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:
