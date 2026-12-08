@@ -10,8 +10,10 @@ the agent finished with a verified answer *and* every success check passed.
 If the agent claimed success but a check failed, it's ``false_success``.
 Other outcomes (gave_up, step_budget...) are kept as they are.
 
-A provider or browser error stops only that task; it's recorded and the
-suite moves on (typed outcomes for these come in M4).
+An error stops only that task; it's recorded and the suite moves on, so
+one bad task can't throw away the results of the others. Provider and
+browser errors are expected; anything else is recorded with its type so
+it stands out as a bug (typed outcomes for these come in M4).
 """
 
 import time
@@ -115,18 +117,13 @@ def run_task(
     try:
         agent = Agent(browser, model, task_config, run_dir, on_step=on_step)
         run = agent.run(task.goal, f"{base_url}/{task.start}")
+        checks = tuple(run_checks(task.success, run.answer, browser, base_url))
     except (ProviderError, BrowserError) as error:
-        return TaskResult(
-            task=task.name,
-            site=task.site,
-            goal=task.goal,
-            outcome=None,
-            error=str(error),
-            duration_s=time.perf_counter() - started,
-            run_dir=run_dir,
-        )
+        return _error_result(task, str(error), started, run_dir)
+    # One task hitting a bug must not end the suite; the error type is kept so it stands out.
+    except Exception as error:
+        return _error_result(task, f"Unexpected {type(error).__name__}: {error}", started, run_dir)
 
-    checks = tuple(run_checks(task.success, run.answer, browser, base_url))
     outcome, reason = final_outcome(run, checks)
     return TaskResult(
         task=task.name,
@@ -144,6 +141,18 @@ def run_task(
         model_calls=sum(len(step.model_calls) for step in run.steps),
         fallback_calls=run.fallback_calls,
         served_models=run.served_models,
+        run_dir=run_dir,
+    )
+
+
+def _error_result(task: Task, message: str, started: float, run_dir: Path) -> TaskResult:
+    return TaskResult(
+        task=task.name,
+        site=task.site,
+        goal=task.goal,
+        outcome=None,
+        error=message,
+        duration_s=time.perf_counter() - started,
         run_dir=run_dir,
     )
 

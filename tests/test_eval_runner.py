@@ -113,6 +113,15 @@ def test_answer_checks_use_the_final_answer(
     assert result.answer == "There are ZERO   clicks."
 
 
+def test_unexpected_error_is_recorded_with_its_type(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.4: a bug in one task is recorded on that task, labelled as unexpected."""
+    result = run_one(browser, pages_url, tmp_path, CLICK_TASK, [RuntimeError("boom")])
+    assert result.outcome is None
+    assert result.error == "Unexpected RuntimeError: boom"
+
+
 def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser
 ) -> None:
