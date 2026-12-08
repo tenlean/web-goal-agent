@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ways to leave</title></head>
+<body>
+  <h1>Ways to leave</h1>
+  <!-- The test server is on 127.0.0.1, so "localhost" counts as another domain. -->
+  <p><a id="inside" href="simple.html">Inside link</a></p>
+  <p><a id="outside">Outside link</a></p>
+  <p><a id="popup" target="_blank">Outside popup</a></p>
+  <p><button id="script">Scripted redirect</button></p>
+  <form id="form" method="post"><button>Send form outside</button></form>
+  <script>
+    const outside = `http://localhost:${location.port}/simple.html`;
+    document.getElementById("outside").href = outside;
+    document.getElementById("popup").href = outside;
+    document.getElementById("form").action = outside;
+    document.getElementById("script").addEventListener("click", () => {
+      location.href = outside;
+    });
+  </script>
+</body>
+</html>

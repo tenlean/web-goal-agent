@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><title>Refreshing away</title>
+  <script>
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "refresh";
+    meta.content = `0; url=http://localhost:${location.port}/simple.html`;
+    document.head.append(meta);
+  </script>
+</head>
+<body><h1>You are being sent elsewhere</h1></body>
+</html>
