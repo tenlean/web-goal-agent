@@ -1,0 +1,36 @@
+# Tasks on the library catalogue (sites/search): search, sorting and pagination,
+# five results per page.
+
+- name: search-first-on-page-three
+  goal: Browse the library catalogue without searching. Which book is listed first on page 3?
+  start: search/index.html
+  max_steps: 8
+  reference_answer: Green Tea at Home
+  success:
+    - answer_contains: Green Tea at Home
+
+- name: search-count-garden-books
+  goal: Search the library catalogue for "garden". How many books match in total?
+  start: search/index.html
+  max_steps: 10
+  reference_answer: 7 books match.
+  success:
+    - answer_matches: '\b(7|seven)\b'
+
+- name: search-highest-rated-history
+  goal: Search the library catalogue for "history". Which matching book has the highest rating?
+  start: search/index.html
+  max_steps: 10
+  reference_answer: "The Map Makers: A History, rated 4.9."
+  success:
+    - answer_contains: The Map Makers
+
+- name: search-tea-1987-author
+  goal: >-
+    Search the library catalogue for "tea". On the second page of results, find the book
+    published in 1987 and tell me who wrote it.
+  start: search/index.html
+  max_steps: 12
+  reference_answer: The Tea Clipper Race was written by Hugh Barlow.
+  success:
+    - answer_contains: Hugh Barlow

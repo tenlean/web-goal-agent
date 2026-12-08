@@ -142,3 +142,40 @@ def test_cancel_task_passes_only_after_cancelling(fresh: Browser, sites_url: str
 
     fresh.page.get_by_role("button", name="Cancel BK-1000").click()
     assert all_pass(task, None, fresh, sites_url)
+
+
+def results_on(browser: Browser, url: str) -> list[str]:
+    browser.goto(url)
+    return browser.page.locator("#results li").all_inner_texts()
+
+
+def test_search_site_facts_behind_the_tasks(fresh: Browser, sites_url: str) -> None:
+    """R7.2: the facts each search task depends on are really on the pages described,
+    including the ones that need pagination or sorting to find."""
+    base = f"{sites_url}/search/index.html"
+    assert results_on(fresh, f"{base}?page=3")[0].startswith("Green Tea at Home")
+
+    garden = results_on(fresh, f"{base}?q=garden") + results_on(fresh, f"{base}?q=garden&page=2")
+    assert len(garden) == 7
+    assert fresh.page.inner_text("#heading").endswith("page 2 of 2")
+
+    tea_page_two = results_on(fresh, f"{base}?q=tea&page=2")
+    assert [line for line in tea_page_two if "(1987)" in line] == [
+        "The Tea Clipper Race (1987) - rated 4.5"
+    ]
+    fresh.page.get_by_role("link", name="The Tea Clipper Race").click()
+    assert "Author: Hugh Barlow" in fresh.page.inner_text("main")
+
+    by_title = results_on(fresh, f"{base}?q=history")
+    assert not any("Map Makers" in line for line in by_title)
+    fresh.page.get_by_label("Sort by").select_option("rating")
+    fresh.page.wait_for_url("**sort=rating**")
+    assert (
+        fresh.page.locator("#results li").first.inner_text().startswith("The Map Makers: A History")
+    )
+
+
+def test_suite_has_enough_tasks_on_every_site() -> None:
+    """R7.2: at least 15 tasks, covering the shop, docs, multi-step form and search sites."""
+    assert len(TASKS) >= 15
+    assert {task.site for task in TASKS} == {"shop", "docs", "booking", "search"}
