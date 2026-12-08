@@ -7,6 +7,7 @@ const PAGES = [
   { title: "API: Client", url: "api-client.html", text: "Client.connect, Client.brew, Client.status." },
   { title: "API: Timer", url: "api-timer.html", text: "Timer.start, Timer.pause, Timer.reset." },
   { title: "Changelog", url: "changelog.html", text: "Release notes for every Brewkit version." },
+  { title: "Troubleshooting", url: "troubleshooting.html", text: "Fixes for a missing kettle, a silent timer and brewing that stops." },
 ];
 
 function renderLayout() {
