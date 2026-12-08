@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mug Shop</title><script src="products.js"></script></head>
+<body>
+  <header id="site-header"></header>
+  <h1>Mug Shop</h1>
+  <form action="index.html" method="get" role="search">
+    <label>Search products <input type="search" name="q"></label>
+    <button type="submit">Search</button>
+  </form>
+  <label>Category
+    <select id="category">
+      <option>All</option><option>Mugs</option><option>Teapots</option><option>Accessories</option>
+    </select>
+  </label>
+  <h2 id="heading">All products</h2>
+  <ul id="products"></ul>
+  <script>
+    renderHeader();
+    const query = (new URLSearchParams(location.search).get("q") || "").trim();
+    const select = document.getElementById("category");
+
+    function render() {
+      const category = select.value;
+      const shown = PRODUCTS.filter(
+        (p) =>
+          (category === "All" || p.category === category) &&
+          p.name.toLowerCase().includes(query.toLowerCase()),
+      );
+      const parts = [];
+      if (query) parts.push(`Results for "${query}"`);
+      if (category !== "All") parts.push(`Category: ${category}`);
+      document.getElementById("heading").textContent = parts.join(", ") || "All products";
+      document.getElementById("products").innerHTML = shown.length
+        ? shown
+            .map(
+              (p) =>
+                `<li><a href="product.html?id=${p.id}">${p.name}</a> - ${money(p.price)} - ` +
+                (p.inStock ? "In stock" : "Out of stock") + "</li>",
+            )
+            .join("")
+        : "<li>No products found.</li>";
+    }
+
+    select.addEventListener("change", render);
+    render();
+  </script>
+</body>
+</html>

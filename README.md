@@ -50,8 +50,8 @@ and works offline:
 ```bash
 ollama pull qwen3:8b
 
-# Serve the small test shop in another terminal
-uv run python -m http.server 8765 -d tests/pages
+# Serve the local test sites in another terminal
+uv run python -m http.server 8765 -d sites
 
 uv run agent run "What is the price of the Blue Mug?" --start http://127.0.0.1:8765/shop/index.html
 ```

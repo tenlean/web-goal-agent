@@ -1,0 +1,48 @@
+# Tasks on the Mug Shop (sites/shop). Every check in `success` must pass.
+
+- name: shop-blue-mug-price
+  goal: What is the price of the Blue Mug?
+  start: shop/index.html
+  max_steps: 8
+  reference_answer: The Blue Mug costs $12.50.
+  success:
+    - answer_contains: "12.50"
+
+- name: shop-cheapest-teapot
+  goal: Which teapot in the shop is the cheapest, and what does it cost?
+  start: shop/index.html
+  max_steps: 12
+  reference_answer: The Green Teapot is the cheapest teapot at $24.00.
+  success:
+    - answer_contains: Green Teapot
+    - answer_contains: "24"
+
+- name: shop-add-blue-mug
+  goal: Add one Blue Mug to the cart.
+  start: shop/index.html
+  max_steps: 10
+  success:
+    - page_contains:
+        visit: shop/cart.html
+        text: ["Blue Mug - Quantity: 1", "Items: 1"]
+
+- name: shop-add-two-travel-mugs
+  goal: Add two Travel Mugs to the cart.
+  start: shop/index.html
+  max_steps: 12
+  success:
+    - page_contains:
+        visit: shop/cart.html
+        text: ["Travel Mug - Quantity: 2", "Items: 2"]
+
+- name: shop-mugs-in-stock
+  goal: Use the category filter to show only mugs, then list every mug that is in stock.
+  start: shop/index.html
+  max_steps: 10
+  reference_answer: Red Mug, Blue Mug and Travel Mug are in stock.
+  success:
+    - answer_contains: Red Mug
+    - answer_contains: Blue Mug
+    - answer_contains: Travel Mug
+    # The Green Mug is out of stock, so it must not be listed.
+    - answer_matches: '^(?![\s\S]*green mug)'
