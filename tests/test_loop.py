@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import Route
 
 from tests.fakes import FakeChatModel, tool, verdict
 from web_goal_agent.actions.models import ActionError, ClickAction, FinishAction
@@ -396,3 +397,82 @@ def test_start_url_outside_the_configured_allowlist_is_a_config_error(
     agent = Agent(browser, FakeChatModel(replies=[]), config, run_dir=tmp_path)
     with pytest.raises(ConfigError, match=r"\(127.0.0.1\) is not in allowed_domains \(shop.test\)"):
         agent.run("goal", f"{pages_url}/actions.html")
+
+
+# Element IDs on tests/pages/offsite.html (checked in the first test below).
+INSIDE_LINK = 1
+OUTSIDE_LINK = 2
+
+
+def run_on_offsite_page(
+    browser: Browser, pages_url: str, tmp_path: Path, replies: list[ToolCall | str]
+) -> tuple[RunResult, FakeChatModel]:
+    model = FakeChatModel(replies=replies)
+    agent = Agent(browser, model, AgentConfig(), run_dir=tmp_path)
+    return agent.run("Read the outside page", f"{pages_url}/offsite.html"), model
+
+
+def test_clicking_a_link_off_the_allowlist_is_refused_and_the_run_continues(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1: a click that leads outside the allowlist is blocked and reported to the model,
+    which couldn't see where the link went, so the run carries on."""
+    result, model = run_on_offsite_page(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("click", element_id=OUTSIDE_LINK), tool("give_up", reason="Can't reach it")],
+    )
+    first_prompt = model.requests[0].user_text
+    assert f'[{INSIDE_LINK}] link "Inside link"' in first_prompt
+    assert f'[{OUTSIDE_LINK}] link "Outside link"' in first_prompt
+
+    assert result.outcome is Outcome.GAVE_UP
+    blocked = result.steps[0].result
+    assert blocked.error is ActionError.FORBIDDEN
+    outside_url = pages_url.replace("127.0.0.1", "localhost") + "/simple.html"
+    assert blocked.message == (
+        f"That led to {outside_url}, but localhost is not on the allowlist (127.0.0.1), so "
+        f"the page load was blocked. You are still on {pages_url}/offsite.html."
+    )
+    assert "forbidden" in model.requests[1].user_text
+    assert result.steps[1].url == f"{pages_url}/offsite.html"
+
+
+def test_repeated_blocked_clicks_end_as_stuck_loop(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1 / R4 stuck_loop: clicking a blocked link again and again doesn't run until the
+    step budget; the page never changes, so the run stops as stuck."""
+    result, _ = run_on_offsite_page(
+        browser, pages_url, tmp_path, [tool("click", element_id=OUTSIDE_LINK)] * 3
+    )
+    assert result.outcome is Outcome.STUCK_LOOP
+    assert len(result.steps) == 3
+    assert all(step.result.error is ActionError.FORBIDDEN for step in result.steps)
+
+
+def test_start_page_redirecting_off_the_allowlist_ends_as_navigation_error(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1 / R4 navigation_error: a start page that redirects outside is never shown to
+    the model."""
+    outside_url = pages_url.replace("127.0.0.1", "localhost") + "/simple.html"
+
+    def redirect_outside(route: Route) -> None:
+        route.fulfill(status=302, headers={"Location": outside_url})
+
+    model = FakeChatModel(replies=[])
+    browser.page.route("**/redirect-start", redirect_outside)
+    try:
+        result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+            "goal", f"{pages_url}/redirect-start"
+        )
+    finally:
+        browser.page.unroute("**/redirect-start", redirect_outside)
+    assert result.outcome is Outcome.NAVIGATION_ERROR
+    assert result.reason == (
+        f"The start page redirected to {outside_url}, which is not on the allowlist (127.0.0.1)."
+    )
+    assert result.steps == ()
+    assert model.requests == []

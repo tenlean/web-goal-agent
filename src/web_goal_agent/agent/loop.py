@@ -34,6 +34,7 @@ from web_goal_agent.actions.models import (
     Action,
     ActionError,
     ActionResult,
+    BrowserAction,
     ExtractAction,
     FinishAction,
     GiveUpAction,
@@ -101,7 +102,8 @@ class Agent:
         """Run until a stop condition and return the outcome with every step."""
         allowlist = allowlist_for_start(self._config.safety.allowed_domains, start_url)
         state = _RunState(goal=goal, steps=[], notes=[], allowlist=allowlist)
-        start_failure = self._open_start_page(start_url)
+        self._browser.guard_navigation(allowlist.allows)
+        start_failure = self._open_start_page(start_url, allowlist)
         if start_failure is not None:
             return self._result(state, start_url, start_failure)
         monitor = RunMonitor(self._config.agent, self._clock)
@@ -122,16 +124,25 @@ class Agent:
             if stop is not None:
                 return self._result(state, start_url, stop)
 
-    def _open_start_page(self, start_url: str) -> Stop | None:
-        """Load the start page, retrying; navigation_error if it never loads."""
+    def _open_start_page(self, start_url: str, allowlist: Allowlist) -> Stop | None:
+        """Load the start page, retrying; navigation_error if it never loads or
+        redirects outside the allowlist."""
         attempts = self._config.agent.max_navigation_failures
         last_error: BrowserError | None = None
         for _ in range(attempts):
             try:
                 self._browser.goto(start_url)
-                return None
             except BrowserError as error:
                 last_error = error
+                continue
+            refused = self._browser.enforce_allowlist()
+            if not refused:
+                return None
+            return Stop(
+                Outcome.NAVIGATION_ERROR,
+                reason=f"The start page redirected to {refused[-1]}, which is not on the "
+                f"allowlist ({allowlist.describe()}).",
+            )
         return Stop(
             Outcome.NAVIGATION_ERROR,
             reason=f"Could not load the start page after {attempts} attempts. {last_error}",
@@ -139,6 +150,9 @@ class Agent:
 
     def _take_step(self, state: _RunState, number: int) -> tuple[Step, Stop | None]:
         started = time.perf_counter()
+        # A load refused between steps (e.g. a timer redirect) wasn't caused by
+        # any action; the page simply stayed where it was.
+        self._browser.enforce_allowlist()
         screenshot_path = self._run_dir / f"step-{number:03d}.png"
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
 
@@ -229,7 +243,22 @@ class Agent:
             return _Decision(action, ActionResult.success("Gave up."), stop)
         if isinstance(action, FinishAction):
             return self._check_answer(action, observation, state)
-        return _Decision(action, execute_action(self._browser, action))
+        return _Decision(action, self._act(action, state.allowlist))
+
+    def _act(self, action: BrowserAction, allowlist: Allowlist) -> ActionResult:
+        """Run a browser action. If it led to a page outside the allowlist, that load
+        was refused; tell the model so it can try something else (R5.1)."""
+        result = execute_action(self._browser, action)
+        refused = self._browser.enforce_allowlist()
+        if not refused:
+            return result
+        url = refused[-1]
+        return ActionResult.failure(
+            ActionError.FORBIDDEN,
+            f"That led to {url}, but {host_of(url)} is not on the allowlist "
+            f"({allowlist.describe()}), so the page load was blocked. You are still on "
+            f"{self._browser.page.url}.",
+        )
 
     def _check_answer(
         self, action: FinishAction, observation: Observation, state: _RunState
