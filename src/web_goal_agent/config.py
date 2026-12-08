@@ -47,6 +47,7 @@ class LoopConfig(BaseModel):
     max_seconds: float = Field(default=600, gt=0)
     max_cost_usd: float = Field(default=1.00, gt=0)
     max_tokens: int = Field(default=500_000, gt=0)
+    max_navigation_failures: int = Field(default=3, gt=0)
     runs_dir: Path = Path("runs")
 
 

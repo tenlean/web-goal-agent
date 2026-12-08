@@ -5,8 +5,9 @@ other stop reason lives here: budgets, loops, repeated failures. The
 loop asks the monitor at fixed points:
 
 - ``before_step``: is there time and step budget left for another step?
-- ``after_step``: did this step use up the cost budget, or show the run is
-  going nowhere (stuck_loop)?
+- ``after_step``: did this step use up the cost budget, make too many page
+  loads fail in a row (navigation_error), or show the run is going nowhere
+  (stuck_loop)?
 
 Budgets are checked between steps, so a run can overshoot by at most the
 step in progress: a model call already sent is allowed to finish.
@@ -21,11 +22,15 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from web_goal_agent.actions.models import ActionError
 from web_goal_agent.agent.models import Outcome, Step
 from web_goal_agent.config import LoopConfig
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.render import render_nodes
 from web_goal_agent.providers.base import TokenUsage
+
+# Action errors that mean a page failed to load.
+NAVIGATION_ERRORS = frozenset({ActionError.NAVIGATION_FAILED, ActionError.TIMEOUT})
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,7 @@ class RunMonitor:
         self._seen: Counter[tuple[str, str]] = Counter()
         self._tokens = TokenUsage()
         self._cost_usd = 0.0
+        self._failed_loads_in_a_row = 0
 
     def before_step(self, number: int) -> Stop | None:
         """Check the step and time budgets before step ``number`` starts."""
@@ -81,7 +87,7 @@ class RunMonitor:
 
     def after_step(self, step: Step) -> Stop | None:
         """Check whether the step just taken means the run should stop."""
-        return self._check_cost(step) or self._check_stuck(step)
+        return self._check_cost(step) or self._check_navigation(step) or self._check_stuck(step)
 
     def _check_cost(self, step: Step) -> Stop | None:
         """cost_budget: total dollars or total tokens over their limits.
@@ -110,6 +116,25 @@ class RunMonitor:
                 ),
             )
         return None
+
+    def _check_navigation(self, step: Step) -> Stop | None:
+        """navigation_error: page loads failed or timed out this many times in a row.
+
+        Any other result resets the count, so one flaky load doesn't end a run.
+        """
+        if step.result.error not in NAVIGATION_ERRORS:
+            self._failed_loads_in_a_row = 0
+            return None
+        self._failed_loads_in_a_row += 1
+        if self._failed_loads_in_a_row < self._config.max_navigation_failures:
+            return None
+        return Stop(
+            Outcome.NAVIGATION_ERROR,
+            reason=(
+                f"{self._failed_loads_in_a_row} page loads failed or timed out in a row. "
+                f"Last error: {step.result.message}"
+            ),
+        )
 
     def _check_stuck(self, step: Step) -> Stop | None:
         """stuck_loop: the same action on the same page state, ``stuck_repeats`` times.

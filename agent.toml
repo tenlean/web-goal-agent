@@ -17,6 +17,7 @@ stuck_repeats = 3        # same page + same action this many times ends the run 
 max_seconds = 600        # wall-clock limit per run -> time_budget; --max-seconds overrides
 max_cost_usd = 1.00      # dollar limit per run -> cost_budget; --max-cost overrides
 max_tokens = 500000      # token limit per run -> cost_budget (also caps free local models)
+max_navigation_failures = 3  # page loads failing or timing out in a row -> navigation_error
 runs_dir = "runs"        # each run gets a folder here for its screenshots
 
 [eval]

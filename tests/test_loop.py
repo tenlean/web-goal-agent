@@ -140,6 +140,31 @@ def test_expensive_run_ends_as_cost_budget(
     assert result.reason == "Spent $1.2000; the cost budget is $1.00."
 
 
+def test_unreachable_start_page_ends_as_navigation_error(browser: Browser, tmp_path: Path) -> None:
+    """R4 navigation_error: a start page that never loads ends the run with no steps,
+    after retrying, instead of raising."""
+    model = FakeChatModel(replies=[])
+    config = AgentConfig(agent=LoopConfig(max_navigation_failures=2))
+    result = Agent(browser, model, config, run_dir=tmp_path).run("goal", "http://127.0.0.1:1/")
+    assert result.outcome is Outcome.NAVIGATION_ERROR
+    assert result.steps == ()
+    assert result.reason.startswith("Could not load the start page after 2 attempts.")
+    assert model.requests == []
+
+
+def test_repeated_failed_navigation_ends_as_navigation_error(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 navigation_error: three failed page loads in a row end the run (reported as a
+    navigation error, not as a stuck loop, though the action repeats too)."""
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("navigate", url="http://127.0.0.1:1/")] * 3
+    )
+    assert result.outcome is Outcome.NAVIGATION_ERROR
+    assert len(result.steps) == 3
+    assert result.reason.startswith("3 page loads failed or timed out in a row.")
+
+
 def test_errors_are_recorded_and_shown_to_the_model(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:

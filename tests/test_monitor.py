@@ -6,6 +6,7 @@ from web_goal_agent.actions.models import (
     ActionResult,
     BackAction,
     ClickAction,
+    NavigateAction,
     ScrollAction,
 )
 from web_goal_agent.agent.models import Outcome, Step, Verification
@@ -165,3 +166,27 @@ def test_token_budget_bounds_free_and_unpriced_models() -> None:
     assert monitor.after_step(priced_step(2, None, tokens=100)) is None
     stop = monitor.after_step(priced_step(3, None, tokens=100))
     assert stop == Stop(Outcome.COST_BUDGET, reason="Used 300 tokens; the token budget is 250.")
+
+
+def failed_load(number: int, error: ActionError = ActionError.NAVIGATION_FAILED) -> Step:
+    return step(number, f"page-{number}", NavigateAction(url=f"http://down.test/{number}"), error)
+
+
+def test_repeated_load_failures_are_a_navigation_error() -> None:
+    """R4 navigation_error: N failed loads or timeouts in a row end the run."""
+    monitor = RunMonitor(LoopConfig(max_navigation_failures=3))
+    stops = run_steps(
+        monitor, [failed_load(1), failed_load(2, ActionError.TIMEOUT), failed_load(3)]
+    )
+    assert stops[:2] == [None, None]
+    assert stops[2] == Stop(
+        Outcome.NAVIGATION_ERROR,
+        reason="3 page loads failed or timed out in a row. Last error: x",
+    )
+
+
+def test_a_successful_step_resets_the_failure_count() -> None:
+    """R4 navigation_error: only failures in a row count; a working step resets them."""
+    monitor = RunMonitor(LoopConfig(max_navigation_failures=2))
+    steps = [failed_load(1), step(2, "ok", CLICK), failed_load(3), step(4, "ok2", CLICK)]
+    assert run_steps(monitor, steps) == [None] * 4

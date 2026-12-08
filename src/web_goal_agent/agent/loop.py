@@ -41,7 +41,7 @@ from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
 from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
-from web_goal_agent.browser import Browser
+from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
@@ -92,8 +92,10 @@ class Agent:
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step."""
-        self._browser.goto(start_url)
         state = _RunState(goal=goal, steps=[], notes=[])
+        start_failure = self._open_start_page(start_url)
+        if start_failure is not None:
+            return self._result(state, start_url, start_failure)
         monitor = RunMonitor(self._config.agent, self._clock)
 
         number = 0
@@ -111,6 +113,21 @@ class Agent:
             stop = stop or monitor.after_step(step)
             if stop is not None:
                 return self._result(state, start_url, stop)
+
+    def _open_start_page(self, start_url: str) -> Stop | None:
+        """Load the start page, retrying; navigation_error if it never loads."""
+        attempts = self._config.agent.max_navigation_failures
+        last_error: BrowserError | None = None
+        for _ in range(attempts):
+            try:
+                self._browser.goto(start_url)
+                return None
+            except BrowserError as error:
+                last_error = error
+        return Stop(
+            Outcome.NAVIGATION_ERROR,
+            reason=f"Could not load the start page after {attempts} attempts. {last_error}",
+        )
 
     def _take_step(self, state: _RunState, number: int) -> tuple[Step, Stop | None]:
         started = time.perf_counter()
