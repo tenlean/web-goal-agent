@@ -83,3 +83,13 @@ def test_out_of_stock_products_cannot_be_added(fresh: Browser, sites_url: str) -
     """R7.2: the shop behaves like a real one; out-of-stock items have a disabled button."""
     fresh.goto(f"{sites_url}/shop/product.html?id=green-mug")
     assert fresh.page.get_by_role("button", name="Add to cart").is_disabled()
+
+
+def test_docs_search_finds_the_doctor_command(fresh: Browser, sites_url: str) -> None:
+    """R7.2: the docs search works, so the search task is solvable as described."""
+    fresh.goto(f"{sites_url}/docs/index.html")
+    fresh.page.get_by_label("Search the docs").fill("doctor")
+    fresh.page.get_by_label("Search the docs").press("Enter")
+    fresh.page.wait_for_url("**/search.html?q=doctor")
+    fresh.page.get_by_role("link", name="CLI reference").last.click()
+    assert "firmware is up to date" in fresh.page.inner_text("main")
