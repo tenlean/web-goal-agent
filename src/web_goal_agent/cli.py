@@ -246,7 +246,9 @@ def _print_step(step: Step) -> None:
     typer.echo(format_step(step))
 
 
-def _format_call(call: ModelCall) -> str:
+def _format_call(call: ModelCall | None) -> str:
+    if call is None:
+        return "model not asked"
     text = (
         f"{call.tokens.input_tokens:,} in / {call.tokens.output_tokens:,} out, "
         f"{call.latency_ms / 1000:.1f}s"

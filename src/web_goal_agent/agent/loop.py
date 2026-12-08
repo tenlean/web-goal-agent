@@ -10,6 +10,9 @@ Each step:
 4. **act**: run it in the browser, or handle extract / finish / give_up;
 5. **record**: keep a Step with the action, result, reasoning and model call.
 
+If the page is a CAPTCHA, login wall or paywall, the run stops as `blocked`
+before the model is asked anything: the agent never tries to get past one.
+
 A `finish` answer is checked by a separate verification call before it's
 accepted (R3.3). A rejected answer is shown to the model as an error so it
 can keep working; after too many rejections the run ends as false_success.
@@ -43,6 +46,7 @@ from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
+from web_goal_agent.observation.blocking import detect_block
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ChatModel, ChatRequest, ChatResponse
@@ -133,6 +137,21 @@ class Agent:
         started = time.perf_counter()
         screenshot_path = self._run_dir / f"step-{number:03d}.png"
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
+
+        # Check for a wall before the model sees the page, so it never acts on one.
+        block = detect_block(self._browser.page)
+        if block is not None:
+            step = Step(
+                number=number,
+                url=observation.url,
+                title=observation.title,
+                page_fingerprint=page_fingerprint(observation),
+                action=None,
+                result=ActionResult.failure(ActionError.BLOCKED, block.describe()),
+                screenshot_path=screenshot_path,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return step, Stop(Outcome.BLOCKED, reason=block.describe())
 
         response = self._model.chat(self._request(state, observation, number))
         decision = self._handle(response, observation, state)

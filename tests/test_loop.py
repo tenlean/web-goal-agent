@@ -320,3 +320,34 @@ def test_new_run_dir_is_unique_and_readable(tmp_path: Path) -> None:
     assert first.name == "20261208-142501-buy-a-blue-mug"
     assert second.name == "20261208-142501-buy-a-blue-mug-2"
     assert first.is_dir() and second.is_dir()
+
+
+def test_blocked_start_page_stops_before_asking_the_model(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 blocked: a CAPTCHA stops the run at once; the model is never asked to act on it."""
+    model = FakeChatModel(replies=[])
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "goal", f"{pages_url}/captcha.html"
+    )
+    assert result.outcome is Outcome.BLOCKED
+    assert result.reason == "CAPTCHA detected: a CAPTCHA challenge is shown on the page"
+    assert model.requests == []
+    (step,) = result.steps
+    assert step.model_call is None
+    assert step.result.error is ActionError.BLOCKED
+    assert step.screenshot_path is not None and step.screenshot_path.exists()
+
+
+def test_reaching_a_login_wall_mid_run_ends_as_blocked(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 blocked: following a link to a sign-in page stops the run at the next step."""
+    model = FakeChatModel(replies=[tool("click", element_id=1)])  # the header "Sign in" link
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "Read the tea blog", f"{pages_url}/ordinary.html"
+    )
+    assert result.outcome is Outcome.BLOCKED
+    assert [step.number for step in result.steps] == [1, 2]
+    assert result.steps[1].url == f"{pages_url}/login.html"
+    assert result.reason.startswith("Login wall detected")

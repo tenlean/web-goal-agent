@@ -51,17 +51,19 @@ class Step(BaseModel):
     action: Action | None
     result: ActionResult
     reasoning: str = ""
-    model_call: ModelCall
+    # None when the run stopped before asking the model, e.g. on a blocked page.
+    model_call: ModelCall | None = None
     verification: Verification | None = None
     screenshot_path: Path | None = None
     duration_ms: int = 0
 
     @property
     def model_calls(self) -> tuple[ModelCall, ...]:
-        """The decision call, plus the verification call if there was one."""
-        if self.verification is None:
-            return (self.model_call,)
-        return (self.model_call, self.verification.model_call)
+        """The decision call and the verification call, for whichever were made."""
+        calls = [self.model_call] if self.model_call is not None else []
+        if self.verification is not None:
+            calls.append(self.verification.model_call)
+        return tuple(calls)
 
 
 class RunResult(BaseModel):

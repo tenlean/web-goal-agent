@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from web_goal_agent.actions.models import ActionResult, ClickAction, FinishAction
+from web_goal_agent.actions.models import ActionError, ActionResult, ClickAction, FinishAction
 from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
 from web_goal_agent.cli import EXIT_ERROR, app, format_step, format_summary
 from web_goal_agent.providers.base import ModelCall, TokenUsage
@@ -141,3 +141,19 @@ def test_summary_says_when_cost_is_unknown(tmp_path: Path) -> None:
         run_dir=tmp_path,
     )
     assert "Cost: unknown (model not in [pricing])" in format_summary(result, elapsed_s=1)
+
+
+def test_step_line_for_a_blocked_page() -> None:
+    """R4 blocked: a step where the model wasn't asked says so instead of showing tokens."""
+    step = Step(
+        number=1,
+        url="u",
+        title="t",
+        action=None,
+        result=ActionResult.failure(
+            ActionError.BLOCKED, "Paywall detected: the page shows a paywall"
+        ),
+    )
+    assert format_step(step) == (
+        "[1] (no action) -> blocked: Paywall detected: the page shows a paywall  (model not asked)"
+    )
