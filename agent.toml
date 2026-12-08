@@ -13,7 +13,17 @@ max_chars = 6000         # size budget for the text snapshot (R1.2)
 max_steps = 20           # stop with step_budget after this many steps; --max-steps overrides
 history_steps = 5        # how many recent steps the model sees each step (R3.2)
 max_verification_failures = 2  # rejected finish answers before the run ends as false_success
+stuck_repeats = 3        # same page + same action this many times ends the run as stuck_loop
+max_seconds = 600        # wall-clock limit per run -> time_budget; --max-seconds overrides
+max_cost_usd = 1.00      # dollar limit per run -> cost_budget; --max-cost overrides
+max_tokens = 500000      # token limit per run -> cost_budget (also caps free local models)
+max_navigation_failures = 3  # page loads failing or timing out in a row -> navigation_error
 runs_dir = "runs"        # each run gets a folder here for its screenshots
+
+[safety]
+# Domains the agent may navigate to; subdomains are included. Navigating anywhere
+# else ends the run as policy_violation (R5.1). Empty = only the start URL's host.
+allowed_domains = []
 
 [eval]
 tasks_dir = "evals/tasks"   # YAML task files (R7.1)

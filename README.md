@@ -65,7 +65,8 @@ Answer: The price of the Blue Mug is $12.50.
 ```
 
 To use Claude instead, set `ANTHROPIC_API_KEY` (see [`.env.example`](.env.example)) and add
-`--provider anthropic`. `--model`, `--max-steps` and `--headed` are also available.
+`--provider anthropic`. `--model`, `--max-steps`, `--max-seconds`, `--max-cost`,
+`--allow DOMAIN` and `--headed` are also available.
 Screenshots of every step are saved under `runs/`.
 
 ### Run the evaluation suite
@@ -100,6 +101,24 @@ Totals: 64 steps, 16m 44s, 85,854 in / 42,833 out tokens, cost $0.0000
 
 Full results for each run are saved as `runs/<timestamp>-eval/results.json`, with screenshots of
 every step.
+
+### How a run ends
+
+Every run ends with exactly one outcome and a reason:
+
+| Outcome | When |
+| :- | :- |
+| `success` | The agent finished, its answer passed verification and, in eval, the task's checks passed |
+| `gave_up` | The model said the goal can't be done, and why |
+| `false_success` | The agent claimed success, but verification or the eval checks rejected it |
+| `stuck_loop` | The same action on the same page state happened `stuck_repeats` times |
+| `step_budget` / `time_budget` / `cost_budget` | `max_steps`, `max_seconds`, or `max_cost_usd` / `max_tokens` was reached |
+| `blocked` | A CAPTCHA, login wall or paywall was detected; the agent stops before acting on it |
+| `policy_violation` | The model tried to navigate outside `allowed_domains` |
+| `navigation_error` | Pages failed to load or timed out `max_navigation_failures` times in a row |
+
+A provider failure (no network, Ollama crashed) isn't an outcome: the run didn't finish. In
+eval it's reported as an errored run, beside the success rate rather than counted in it.
 
 Settings live in [`agent.toml`](agent.toml); command-line flags override them.
 

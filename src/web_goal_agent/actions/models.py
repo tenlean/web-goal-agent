@@ -132,6 +132,8 @@ class ActionError(StrEnum):
     TIMEOUT = "timeout"
     NAVIGATION_FAILED = "navigation_failed"
     VERIFICATION_FAILED = "verification_failed"
+    BLOCKED = "blocked"
+    FORBIDDEN = "forbidden"
 
 
 class ActionResult(BaseModel):

@@ -10,6 +10,9 @@ Each step:
 4. **act**: run it in the browser, or handle extract / finish / give_up;
 5. **record**: keep a Step with the action, result, reasoning and model call.
 
+If the page is a CAPTCHA, login wall or paywall, the run stops as `blocked`
+before the model is asked anything: the agent never tries to get past one.
+
 A `finish` answer is checked by a separate verification call before it's
 accepted (R3.3). A rejected answer is shown to the model as an error so it
 can keep working; after too many rejections the run ends as false_success.
@@ -34,29 +37,24 @@ from web_goal_agent.actions.models import (
     ExtractAction,
     FinishAction,
     GiveUpAction,
+    NavigateAction,
 )
 from web_goal_agent.actions.tools import InvalidActionError, action_tools, parse_action
 from web_goal_agent.actions.validate import validate_action
 from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
+from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
-from web_goal_agent.browser import Browser
+from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
+from web_goal_agent.observation.blocking import detect_block
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ChatModel, ChatRequest, ChatResponse
+from web_goal_agent.safety.allowlist import Allowlist, allowlist_for_start, host_of
 
 NO_TOOL_CALL_MESSAGE = "No tool was called. Reply by calling exactly one tool."
 REFUSED_MESSAGE = "The model declined to continue with this request."
-
-
-@dataclass(frozen=True)
-class _Stop:
-    """Why the loop should end after the current step."""
-
-    outcome: Outcome
-    answer: str | None = None
-    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,7 +63,7 @@ class _Decision:
 
     action: Action | None
     result: ActionResult
-    stop: _Stop | None = None
+    stop: Stop | None = None
     verification: Verification | None = None
 
 
@@ -76,6 +74,7 @@ class _RunState:
     goal: str
     steps: list[Step]
     notes: list[str]
+    allowlist: Allowlist
     rejected_answers: int = 0
 
 
@@ -89,37 +88,74 @@ class Agent:
         config: AgentConfig,
         run_dir: Path,
         on_step: Callable[[Step], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._browser = browser
         self._model = model
         self._config = config
         self._run_dir = run_dir
         self._on_step = on_step
+        self._clock = clock
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step."""
-        self._browser.goto(start_url)
-        state = _RunState(goal=goal, steps=[], notes=[])
-        max_steps = self._config.agent.max_steps
+        allowlist = allowlist_for_start(self._config.safety.allowed_domains, start_url)
+        state = _RunState(goal=goal, steps=[], notes=[], allowlist=allowlist)
+        start_failure = self._open_start_page(start_url)
+        if start_failure is not None:
+            return self._result(state, start_url, start_failure)
+        monitor = RunMonitor(self._config.agent, self._clock)
 
-        for number in range(1, max_steps + 1):
+        number = 0
+        while True:
+            number += 1
+            stop = monitor.before_step(number)
+            if stop is not None:
+                return self._result(state, start_url, stop)
+
             step, stop = self._take_step(state, number)
             state.steps.append(step)
             if self._on_step is not None:
                 self._on_step(step)
+            # The agent's own decision (finish, give up) comes first; then the monitor's.
+            stop = stop or monitor.after_step(step)
             if stop is not None:
                 return self._result(state, start_url, stop)
 
-        return self._result(
-            state,
-            start_url,
-            _Stop(Outcome.STEP_BUDGET, reason=f"Reached the limit of {max_steps} steps."),
+    def _open_start_page(self, start_url: str) -> Stop | None:
+        """Load the start page, retrying; navigation_error if it never loads."""
+        attempts = self._config.agent.max_navigation_failures
+        last_error: BrowserError | None = None
+        for _ in range(attempts):
+            try:
+                self._browser.goto(start_url)
+                return None
+            except BrowserError as error:
+                last_error = error
+        return Stop(
+            Outcome.NAVIGATION_ERROR,
+            reason=f"Could not load the start page after {attempts} attempts. {last_error}",
         )
 
-    def _take_step(self, state: _RunState, number: int) -> tuple[Step, _Stop | None]:
+    def _take_step(self, state: _RunState, number: int) -> tuple[Step, Stop | None]:
         started = time.perf_counter()
         screenshot_path = self._run_dir / f"step-{number:03d}.png"
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
+
+        # Check for a wall before the model sees the page, so it never acts on one.
+        block = detect_block(self._browser.page)
+        if block is not None:
+            step = Step(
+                number=number,
+                url=observation.url,
+                title=observation.title,
+                page_fingerprint=page_fingerprint(observation),
+                action=None,
+                result=ActionResult.failure(ActionError.BLOCKED, block.describe()),
+                screenshot_path=screenshot_path,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return step, Stop(Outcome.BLOCKED, reason=block.describe())
 
         response = self._model.chat(self._request(state, observation, number))
         decision = self._handle(response, observation, state)
@@ -128,6 +164,7 @@ class Agent:
             number=number,
             url=observation.url,
             title=observation.title,
+            page_fingerprint=page_fingerprint(observation),
             action=decision.action,
             result=decision.result,
             reasoning=response.text,
@@ -175,11 +212,20 @@ class Agent:
         if invalid is not None:
             return _Decision(action, invalid)
 
+        if isinstance(action, NavigateAction) and not state.allowlist.allows(action.url):
+            # Refused before the browser does anything, and the run ends (R5.1).
+            reason = (
+                f"Tried to open {action.url}, but {host_of(action.url)} is not on the "
+                f"allowlist ({state.allowlist.describe()})."
+            )
+            result = ActionResult.failure(ActionError.FORBIDDEN, reason)
+            return _Decision(action, result, Stop(Outcome.POLICY_VIOLATION, reason=reason))
+
         if isinstance(action, ExtractAction):
             state.notes.append(action.note)
             return _Decision(action, ActionResult.success("Saved the note."))
         if isinstance(action, GiveUpAction):
-            stop = _Stop(Outcome.GAVE_UP, reason=action.reason)
+            stop = Stop(Outcome.GAVE_UP, reason=action.reason)
             return _Decision(action, ActionResult.success("Gave up."), stop)
         if isinstance(action, FinishAction):
             return self._check_answer(action, observation, state)
@@ -193,7 +239,7 @@ class Agent:
             self._model, state.goal, action.answer, observation, state.notes
         )
         if verification.passed:
-            stop = _Stop(Outcome.SUCCESS, answer=action.answer)
+            stop = Stop(Outcome.SUCCESS, answer=action.answer)
             return _Decision(action, ActionResult.success("Answer verified."), stop, verification)
 
         state.rejected_answers += 1
@@ -202,10 +248,10 @@ class Agent:
         )
         if state.rejected_answers < self._config.agent.max_verification_failures:
             return _Decision(action, result, None, verification)
-        give_up = _Stop(Outcome.FALSE_SUCCESS, answer=action.answer, reason=verification.reason)
+        give_up = Stop(Outcome.FALSE_SUCCESS, answer=action.answer, reason=verification.reason)
         return _Decision(action, result, give_up, verification)
 
-    def _result(self, state: _RunState, start_url: str, stop: _Stop) -> RunResult:
+    def _result(self, state: _RunState, start_url: str, stop: Stop) -> RunResult:
         return RunResult(
             goal=state.goal,
             start_url=start_url,

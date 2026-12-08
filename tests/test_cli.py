@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from web_goal_agent.cli import app, apply_overrides
@@ -79,6 +80,35 @@ def test_flags_override_config() -> None:
     assert config.browser.headless is False
     assert config.observation.max_chars == 123
     assert config.agent.max_steps == 7
+
+
+def test_budget_and_allowlist_flags_override_config() -> None:
+    """R4/R5.1/N2: --max-seconds, --max-cost and --allow replace the config values."""
+    config = apply_overrides(
+        AgentConfig(),
+        headed=False,
+        max_chars=None,
+        max_steps=None,
+        max_seconds=90,
+        max_cost_usd=0.25,
+        allowed_domains=["shop.test", "docs.test"],
+    )
+    assert config.agent.max_seconds == 90
+    assert config.agent.max_cost_usd == 0.25
+    assert config.safety.allowed_domains == ["shop.test", "docs.test"]
+    assert config.agent.max_steps == AgentConfig().agent.max_steps
+
+
+def test_run_refuses_a_start_url_outside_the_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R5.1: a start URL the allowlist forbids is reported before any browser starts."""
+    monkeypatch.chdir(REPO_ROOT)
+    result = runner.invoke(
+        app, ["run", "goal", "--start", "https://news.test/", "--allow", "shop.test"]
+    )
+    assert result.exit_code == 1
+    assert (
+        "The start URL's domain (news.test) is not in allowed_domains (shop.test)" in result.output
+    )
 
 
 def test_no_flags_leave_config_unchanged() -> None:

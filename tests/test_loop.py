@@ -10,7 +10,7 @@ from web_goal_agent.actions.models import ActionError, ClickAction, FinishAction
 from web_goal_agent.agent.loop import NO_TOOL_CALL_MESSAGE, Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
 from web_goal_agent.browser import Browser
-from web_goal_agent.config import AgentConfig, LoopConfig
+from web_goal_agent.config import AgentConfig, ConfigError, LoopConfig, SafetyConfig
 from web_goal_agent.providers.base import ToolCall
 
 # Element IDs on tests/pages/actions.html (checked in test_snapshot_ids_used_here_are_right).
@@ -81,12 +81,88 @@ def test_step_budget_stops_the_run(browser: Browser, pages_url: str, tmp_path: P
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down")] * 3,
+        # Alternating directions, so the run isn't stuck, just out of steps.
+        [tool("scroll", direction="down"), tool("scroll", direction="up")] * 2,
         max_steps=3,
     )
     assert result.outcome is Outcome.STEP_BUDGET
     assert len(result.steps) == 3
     assert result.reason == "Reached the limit of 3 steps."
+
+
+def test_repeating_a_useless_action_ends_as_stuck_loop(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 stuck_loop: clicking a disabled button over and over stops the run early."""
+    unavailable = 5  # the disabled "Unavailable" button on actions.html
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("click", element_id=unavailable)] * 3, max_steps=10
+    )
+    assert result.outcome is Outcome.STUCK_LOOP
+    assert len(result.steps) == 3
+    assert "click(element_id=5), 3 times" in result.reason
+    assert len({step.page_fingerprint for step in result.steps}) == 1
+
+
+def test_slow_run_ends_as_time_budget(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R4 time_budget: when the time limit passes, the run stops before the next step."""
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 200  # every reading is 200 s later, as if each step were slow
+        return now[0]
+
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("scroll", direction="up")]
+    )
+    config = AgentConfig(agent=LoopConfig(max_seconds=500))
+    result = Agent(browser, model, config, run_dir=tmp_path, clock=clock).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert result.outcome is Outcome.TIME_BUDGET
+    assert len(result.steps) == 2
+
+
+def test_expensive_run_ends_as_cost_budget(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 cost_budget: the run stops once its model calls have spent the budget."""
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), tool("scroll", direction="up")] * 3,
+        cost_per_call=0.40,
+    )
+    config = AgentConfig(agent=LoopConfig(max_cost_usd=1.00))
+    result = Agent(browser, model, config, run_dir=tmp_path).run(
+        "goal", f"{pages_url}/actions.html"
+    )
+    assert result.outcome is Outcome.COST_BUDGET
+    assert len(result.steps) == 3
+    assert result.reason == "Spent $1.2000; the cost budget is $1.00."
+
+
+def test_unreachable_start_page_ends_as_navigation_error(browser: Browser, tmp_path: Path) -> None:
+    """R4 navigation_error: a start page that never loads ends the run with no steps,
+    after retrying, instead of raising."""
+    model = FakeChatModel(replies=[])
+    config = AgentConfig(agent=LoopConfig(max_navigation_failures=2))
+    result = Agent(browser, model, config, run_dir=tmp_path).run("goal", "http://127.0.0.1:1/")
+    assert result.outcome is Outcome.NAVIGATION_ERROR
+    assert result.steps == ()
+    assert result.reason.startswith("Could not load the start page after 2 attempts.")
+    assert model.requests == []
+
+
+def test_repeated_failed_navigation_ends_as_navigation_error(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 navigation_error: three failed page loads in a row end the run (reported as a
+    navigation error, not as a stuck loop, though the action repeats too)."""
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("navigate", url="http://127.0.0.1:1/")] * 3
+    )
+    assert result.outcome is Outcome.NAVIGATION_ERROR
+    assert len(result.steps) == 3
+    assert result.reason.startswith("3 page loads failed or timed out in a row.")
 
 
 def test_errors_are_recorded_and_shown_to_the_model(
@@ -145,7 +221,7 @@ def test_only_recent_steps_are_shown(browser: Browser, pages_url: str, tmp_path:
         browser,
         pages_url,
         tmp_path,
-        [tool("scroll", direction="down")] * 4
+        [tool("scroll", direction="down"), tool("scroll", direction="up")] * 2
         + [tool("finish", answer="done"), verdict(passed=True)],
         history_steps=2,
     )
@@ -244,3 +320,79 @@ def test_new_run_dir_is_unique_and_readable(tmp_path: Path) -> None:
     assert first.name == "20261208-142501-buy-a-blue-mug"
     assert second.name == "20261208-142501-buy-a-blue-mug-2"
     assert first.is_dir() and second.is_dir()
+
+
+def test_blocked_start_page_stops_before_asking_the_model(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 blocked: a CAPTCHA stops the run at once; the model is never asked to act on it."""
+    model = FakeChatModel(replies=[])
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "goal", f"{pages_url}/captcha.html"
+    )
+    assert result.outcome is Outcome.BLOCKED
+    assert result.reason == "CAPTCHA detected: a CAPTCHA challenge is shown on the page"
+    assert model.requests == []
+    (step,) = result.steps
+    assert step.model_call is None
+    assert step.result.error is ActionError.BLOCKED
+    assert step.screenshot_path is not None and step.screenshot_path.exists()
+
+
+def test_reaching_a_login_wall_mid_run_ends_as_blocked(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 blocked: following a link to a sign-in page stops the run at the next step."""
+    model = FakeChatModel(replies=[tool("click", element_id=1)])  # the header "Sign in" link
+    result = Agent(browser, model, AgentConfig(), run_dir=tmp_path).run(
+        "Read the tea blog", f"{pages_url}/ordinary.html"
+    )
+    assert result.outcome is Outcome.BLOCKED
+    assert [step.number for step in result.steps] == [1, 2]
+    assert result.steps[1].url == f"{pages_url}/login.html"
+    assert result.reason.startswith("Login wall detected")
+
+
+def test_navigating_off_the_allowlist_ends_as_policy_violation(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R4 policy_violation / R5.1: navigate outside the allowlist is refused before the
+    browser moves, and the run ends."""
+    result, _ = run_agent(
+        browser, pages_url, tmp_path, [tool("navigate", url="https://evil.test/steal")]
+    )
+    assert result.outcome is Outcome.POLICY_VIOLATION
+    assert result.reason == (
+        "Tried to open https://evil.test/steal, but evil.test is not on the allowlist (127.0.0.1)."
+    )
+    assert result.steps[0].result.error is ActionError.FORBIDDEN
+    assert browser.page.url == f"{pages_url}/actions.html"
+
+
+def test_navigating_within_the_allowlist_is_fine(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1: navigating to another page on an allowed host works as normal."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [
+            tool("navigate", url=f"{pages_url}/simple.html"),
+            tool("finish", answer="done"),
+            verdict(passed=True),
+        ],
+    )
+    assert result.outcome is Outcome.SUCCESS
+    assert result.steps[0].result.ok
+
+
+def test_start_url_outside_the_configured_allowlist_is_a_config_error(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R5.1: a start URL the allowlist forbids is a configuration mistake, not an agent
+    outcome, so it's reported before anything runs."""
+    config = AgentConfig(safety=SafetyConfig(allowed_domains=["shop.test"]))
+    agent = Agent(browser, FakeChatModel(replies=[]), config, run_dir=tmp_path)
+    with pytest.raises(ConfigError, match=r"\(127.0.0.1\) is not in allowed_domains \(shop.test\)"):
+        agent.run("goal", f"{pages_url}/actions.html")

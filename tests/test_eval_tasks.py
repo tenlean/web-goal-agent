@@ -60,6 +60,20 @@ def test_tasks_load_with_typed_checks(tmp_path: Path) -> None:
     )
 
 
+def test_tasks_can_set_budgets_and_allowlist(tmp_path: Path) -> None:
+    """R7.1: a task may set its own time, cost and token budgets and allowlist."""
+    text = VALID.replace(
+        "  max_steps: 8\n",
+        "  max_steps: 8\n  max_seconds: 120\n  max_cost_usd: 0.25\n  max_tokens: 40000\n"
+        "  allowed_domains: [127.0.0.1, docs.test]\n",
+    )
+    first, second = load_tasks(write(tmp_path, text))
+    assert (first.max_seconds, first.max_cost_usd, first.max_tokens) == (120, 0.25, 40_000)
+    assert first.allowed_domains == ("127.0.0.1", "docs.test")
+    assert second.max_seconds is None
+    assert second.allowed_domains is None
+
+
 def test_files_load_in_name_order(tmp_path: Path) -> None:
     """R7.1: tasks from several files load in a stable order."""
     write(tmp_path, VALID.replace("shop-", "b-"), "b.yaml")

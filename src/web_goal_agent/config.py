@@ -43,7 +43,22 @@ class LoopConfig(BaseModel):
     max_steps: int = Field(default=20, gt=0)
     history_steps: int = Field(default=5, ge=0)
     max_verification_failures: int = Field(default=2, gt=0)
+    stuck_repeats: int = Field(default=3, ge=2)
+    max_seconds: float = Field(default=600, gt=0)
+    max_cost_usd: float = Field(default=1.00, gt=0)
+    max_tokens: int = Field(default=500_000, gt=0)
+    max_navigation_failures: int = Field(default=3, gt=0)
     runs_dir: Path = Path("runs")
+
+
+class SafetyConfig(BaseModel):
+    """Rules the agent must never break (SPEC.md R5)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Domains the agent may navigate to (and their subdomains). Empty means
+    # only the start URL's host.
+    allowed_domains: list[str] = []
 
 
 class EvalConfig(BaseModel):
@@ -118,6 +133,7 @@ class AgentConfig(BaseModel):
     observation: ObservationConfig = ObservationConfig()
     agent: LoopConfig = LoopConfig()
     eval: EvalConfig = EvalConfig()
+    safety: SafetyConfig = SafetyConfig()
     model: ModelConfig = ModelConfig()
     providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}

@@ -112,10 +112,10 @@ def run_task(
     on_step: Callable[[Step], None] | None = None,
 ) -> TaskResult:
     """Run one task in ``browser`` and check the result."""
-    task_config = _with_task_budget(config, task)
+    settings = task_config(config, task)
     started = time.perf_counter()
     try:
-        agent = Agent(browser, model, task_config, run_dir, on_step=on_step)
+        agent = Agent(browser, model, settings, run_dir, on_step=on_step)
         run = agent.run(task.goal, f"{base_url}/{task.start}")
         checks = tuple(run_checks(task.success, run.answer, browser, base_url))
     except (ProviderError, BrowserError) as error:
@@ -169,8 +169,18 @@ def final_outcome(run: RunResult, checks: tuple[CheckResult, ...]) -> tuple[Outc
     return Outcome.FALSE_SUCCESS, f"Success check failed: {first.check}{detail}"
 
 
-def _with_task_budget(config: AgentConfig, task: Task) -> AgentConfig:
-    if task.max_steps is None:
-        return config
-    agent = config.agent.model_copy(update={"max_steps": task.max_steps})
-    return config.model_copy(update={"agent": agent})
+def task_config(config: AgentConfig, task: Task) -> AgentConfig:
+    """``config`` with the task's own budgets and allowlist, where it sets them."""
+    budgets = {
+        "max_steps": task.max_steps,
+        "max_seconds": task.max_seconds,
+        "max_cost_usd": task.max_cost_usd,
+        "max_tokens": task.max_tokens,
+    }
+    agent = config.agent.model_copy(
+        update={name: value for name, value in budgets.items() if value is not None}
+    )
+    safety = config.safety
+    if task.allowed_domains is not None:
+        safety = safety.model_copy(update={"allowed_domains": list(task.allowed_domains)})
+    return config.model_copy(update={"agent": agent, "safety": safety})
