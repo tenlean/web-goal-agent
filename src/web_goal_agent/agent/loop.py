@@ -38,6 +38,7 @@ from web_goal_agent.actions.models import (
 from web_goal_agent.actions.tools import InvalidActionError, action_tools, parse_action
 from web_goal_agent.actions.validate import validate_action
 from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
+from web_goal_agent.agent.monitor import RunMonitor, Stop
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser
@@ -51,21 +52,12 @@ REFUSED_MESSAGE = "The model declined to continue with this request."
 
 
 @dataclass(frozen=True)
-class _Stop:
-    """Why the loop should end after the current step."""
-
-    outcome: Outcome
-    answer: str | None = None
-    reason: str = ""
-
-
-@dataclass(frozen=True)
 class _Decision:
     """What happened to the model's choice at one step."""
 
     action: Action | None
     result: ActionResult
-    stop: _Stop | None = None
+    stop: Stop | None = None
     verification: Verification | None = None
 
 
@@ -100,23 +92,25 @@ class Agent:
         """Run until a stop condition and return the outcome with every step."""
         self._browser.goto(start_url)
         state = _RunState(goal=goal, steps=[], notes=[])
-        max_steps = self._config.agent.max_steps
+        monitor = RunMonitor(self._config.agent)
 
-        for number in range(1, max_steps + 1):
+        number = 0
+        while True:
+            number += 1
+            stop = monitor.before_step(number)
+            if stop is not None:
+                return self._result(state, start_url, stop)
+
             step, stop = self._take_step(state, number)
             state.steps.append(step)
             if self._on_step is not None:
                 self._on_step(step)
+            # The agent's own decision (finish, give up) comes first; then the monitor's.
+            stop = stop or monitor.after_step(step)
             if stop is not None:
                 return self._result(state, start_url, stop)
 
-        return self._result(
-            state,
-            start_url,
-            _Stop(Outcome.STEP_BUDGET, reason=f"Reached the limit of {max_steps} steps."),
-        )
-
-    def _take_step(self, state: _RunState, number: int) -> tuple[Step, _Stop | None]:
+    def _take_step(self, state: _RunState, number: int) -> tuple[Step, Stop | None]:
         started = time.perf_counter()
         screenshot_path = self._run_dir / f"step-{number:03d}.png"
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
@@ -179,7 +173,7 @@ class Agent:
             state.notes.append(action.note)
             return _Decision(action, ActionResult.success("Saved the note."))
         if isinstance(action, GiveUpAction):
-            stop = _Stop(Outcome.GAVE_UP, reason=action.reason)
+            stop = Stop(Outcome.GAVE_UP, reason=action.reason)
             return _Decision(action, ActionResult.success("Gave up."), stop)
         if isinstance(action, FinishAction):
             return self._check_answer(action, observation, state)
@@ -193,7 +187,7 @@ class Agent:
             self._model, state.goal, action.answer, observation, state.notes
         )
         if verification.passed:
-            stop = _Stop(Outcome.SUCCESS, answer=action.answer)
+            stop = Stop(Outcome.SUCCESS, answer=action.answer)
             return _Decision(action, ActionResult.success("Answer verified."), stop, verification)
 
         state.rejected_answers += 1
@@ -202,10 +196,10 @@ class Agent:
         )
         if state.rejected_answers < self._config.agent.max_verification_failures:
             return _Decision(action, result, None, verification)
-        give_up = _Stop(Outcome.FALSE_SUCCESS, answer=action.answer, reason=verification.reason)
+        give_up = Stop(Outcome.FALSE_SUCCESS, answer=action.answer, reason=verification.reason)
         return _Decision(action, result, give_up, verification)
 
-    def _result(self, state: _RunState, start_url: str, stop: _Stop) -> RunResult:
+    def _result(self, state: _RunState, start_url: str, stop: Stop) -> RunResult:
         return RunResult(
             goal=state.goal,
             start_url=start_url,
