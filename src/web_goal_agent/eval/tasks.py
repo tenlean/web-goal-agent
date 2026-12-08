@@ -5,8 +5,8 @@ Each file in the tasks folder holds a list of tasks, for example::
     - name: shop-add-blue-mug
       goal: Add one Blue Mug to the cart.
       start: shop/index.html
-      max_steps: 12
-      success:
+      max_steps: 12          # optional, like max_seconds, max_cost_usd,
+      success:               # max_tokens and allowed_domains
         - page_contains: {visit: shop/cart.html, text: ["Blue Mug", "Quantity: 1"]}
 
 Every check in ``success`` must pass. A check is a one-key mapping whose key
@@ -92,7 +92,12 @@ class Task(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     goal: str = Field(min_length=1)
     start: str = Field(min_length=1)
+    # Budgets and allowlist for this task; anything left out comes from agent.toml.
     max_steps: int | None = Field(default=None, gt=0)
+    max_seconds: float | None = Field(default=None, gt=0)
+    max_cost_usd: float | None = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+    allowed_domains: tuple[str, ...] | None = None
     success: tuple[SuccessCheck, ...] = Field(min_length=1)
     # The answer a correct run would give; tests use it to check the checks.
     reference_answer: str | None = None

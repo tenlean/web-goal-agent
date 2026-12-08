@@ -8,7 +8,7 @@ from tests.fakes import FakeChatModel, tool, verdict
 from web_goal_agent.agent.models import Outcome
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig, EvalConfig
-from web_goal_agent.eval.runner import TaskResult, run_eval, run_task
+from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
 from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
 from web_goal_agent.providers.base import ProviderError
 
@@ -95,6 +95,31 @@ def test_task_step_budget_overrides_config(
     )
     assert result.outcome is Outcome.STEP_BUDGET
     assert result.steps == 2
+
+
+def test_task_budgets_override_config() -> None:
+    """R7.1/R4: a task's time, cost and token budgets replace the configured ones; budgets
+    it leaves out keep their configured values."""
+    config = task_config(
+        AgentConfig(), task("budgeted", max_seconds=60, max_cost_usd=0.10, max_tokens=5_000)
+    )
+    assert config.agent.max_seconds == 60
+    assert config.agent.max_cost_usd == 0.10
+    assert config.agent.max_tokens == 5_000
+    assert config.agent.max_steps == AgentConfig().agent.max_steps
+    assert task_config(AgentConfig(), task("plain")) == AgentConfig()
+
+
+def test_task_allowlist_overrides_config(browser: Browser, pages_url: str, tmp_path: Path) -> None:
+    """R7.1/R5.1: a task's allowed_domains replace the configured ones for that task."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        task("strict", allowed_domains=("127.0.0.1",)),
+        [tool("navigate", url="http://localhost/")],
+    )
+    assert result.outcome is Outcome.POLICY_VIOLATION
 
 
 def test_answer_checks_use_the_final_answer(
