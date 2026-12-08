@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict
 
+from web_goal_agent.config import ConfigError
+
 
 class Allowlist(BaseModel):
     """The domains a run may visit."""
@@ -33,6 +35,18 @@ class Allowlist(BaseModel):
 
     def describe(self) -> str:
         return ", ".join(self.domains)
+
+
+def allowlist_for_start(configured: list[str], start_url: str) -> Allowlist:
+    """The run's allowlist. Raises ConfigError if it doesn't allow the start URL itself,
+    since that's a configuration mistake rather than something the agent did."""
+    allowlist = Allowlist.for_run(configured, start_url)
+    if not allowlist.allows(start_url):
+        raise ConfigError(
+            f"The start URL's domain ({host_of(start_url) or start_url}) is not in "
+            f"allowed_domains ({allowlist.describe()})."
+        )
+    return allowlist
 
 
 def host_of(url: str) -> str:

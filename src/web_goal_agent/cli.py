@@ -17,6 +17,7 @@ from web_goal_agent.eval.tasks import TaskFileError, load_tasks, select_tasks
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ModelCall, ProviderError, ProviderUnavailableError
 from web_goal_agent.providers.factory import create_chat_model
+from web_goal_agent.safety.allowlist import allowlist_for_start
 
 app = typer.Typer(
     help="A browser agent that works toward a plain-English goal.",
@@ -86,14 +87,37 @@ def run(
     max_steps: Annotated[
         int | None, typer.Option("--max-steps", min=1, help="Step budget. Overrides config.")
     ] = None,
+    max_seconds: Annotated[
+        float | None,
+        typer.Option("--max-seconds", min=1, help="Time budget in seconds. Overrides config."),
+    ] = None,
+    max_cost: Annotated[
+        float | None,
+        typer.Option("--max-cost", min=0.0001, help="Cost budget in US dollars. Overrides config."),
+    ] = None,
+    allow: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow",
+            help="A domain the agent may visit (repeatable). Replaces allowed_domains in config.",
+        ),
+    ] = None,
     headed: HeadedOption = False,
 ) -> None:
     """Work toward GOAL in a browser, starting at --start, until it's done or the agent stops."""
     started = time.perf_counter()
     try:
         config = apply_overrides(
-            load_config(config_path), headed=headed, max_chars=None, max_steps=max_steps
+            load_config(config_path),
+            headed=headed,
+            max_chars=None,
+            max_steps=max_steps,
+            max_seconds=max_seconds,
+            max_cost_usd=max_cost,
+            allowed_domains=allow,
         )
+        # Check the start URL against the allowlist before opening a browser.
+        allowlist_for_start(config.safety.allowed_domains, start)
         chat_model = create_chat_model(config, provider=provider, model=model)
         chat_model.check_available()
         run_dir = new_run_dir(config.agent.runs_dir, goal)
@@ -167,20 +191,34 @@ def eval_command(
 
 
 def apply_overrides(
-    config: AgentConfig, *, headed: bool, max_chars: int | None, max_steps: int | None
+    config: AgentConfig,
+    *,
+    headed: bool,
+    max_chars: int | None,
+    max_steps: int | None,
+    max_seconds: float | None = None,
+    max_cost_usd: float | None = None,
+    allowed_domains: list[str] | None = None,
 ) -> AgentConfig:
-    """Return ``config`` with command-line flags applied on top (SPEC.md N2)."""
+    """Return ``config`` with command-line flags applied on top (SPEC.md N2).
+
+    A flag that wasn't given (None) leaves the config value as it is.
+    """
     browser = config.browser
     observation = config.observation
-    agent = config.agent
+    safety = config.safety
     if headed:
         browser = browser.model_copy(update={"headless": False})
     if max_chars is not None:
         observation = observation.model_copy(update={"max_chars": max_chars})
-    if max_steps is not None:
-        agent = agent.model_copy(update={"max_steps": max_steps})
+    budgets = {"max_steps": max_steps, "max_seconds": max_seconds, "max_cost_usd": max_cost_usd}
+    agent = config.agent.model_copy(
+        update={name: value for name, value in budgets.items() if value is not None}
+    )
+    if allowed_domains:
+        safety = safety.model_copy(update={"allowed_domains": allowed_domains})
     return config.model_copy(
-        update={"browser": browser, "observation": observation, "agent": agent}
+        update={"browser": browser, "observation": observation, "agent": agent, "safety": safety}
     )
 
 

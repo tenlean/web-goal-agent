@@ -46,12 +46,12 @@ from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser, BrowserError
-from web_goal_agent.config import AgentConfig, ConfigError
+from web_goal_agent.config import AgentConfig
 from web_goal_agent.observation.blocking import detect_block
 from web_goal_agent.observation.models import Observation
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ChatModel, ChatRequest, ChatResponse
-from web_goal_agent.safety.allowlist import Allowlist, host_of
+from web_goal_agent.safety.allowlist import Allowlist, allowlist_for_start, host_of
 
 NO_TOOL_CALL_MESSAGE = "No tool was called. Reply by calling exactly one tool."
 REFUSED_MESSAGE = "The model declined to continue with this request."
@@ -99,12 +99,7 @@ class Agent:
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step."""
-        allowlist = Allowlist.for_run(self._config.safety.allowed_domains, start_url)
-        if not allowlist.allows(start_url):
-            raise ConfigError(
-                f"The start URL's domain ({host_of(start_url)}) is not in allowed_domains "
-                f"({allowlist.describe()})."
-            )
+        allowlist = allowlist_for_start(self._config.safety.allowed_domains, start_url)
         state = _RunState(goal=goal, steps=[], notes=[], allowlist=allowlist)
         start_failure = self._open_start_page(start_url)
         if start_failure is not None:
