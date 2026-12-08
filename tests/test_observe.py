@@ -2,9 +2,15 @@
 
 from pathlib import Path
 
+import pytest
+from playwright.sync_api import Error as PlaywrightError
+
+from web_goal_agent.actions.execute import execute_action
+from web_goal_agent.actions.models import SelectAction
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import ObservationConfig
-from web_goal_agent.observation.observe import observe
+from web_goal_agent.observation.models import PageNode
+from web_goal_agent.observation.observe import MAX_READ_ATTEMPTS, observe
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -41,3 +47,58 @@ def test_screenshot_is_saved(browser: Browser, pages_url: str, tmp_path: Path) -
 
     assert observation.screenshot_path == screenshot_path
     assert screenshot_path.read_bytes().startswith(PNG_SIGNATURE)
+
+
+def test_observe_waits_out_a_navigation_started_by_an_action(
+    browser: Browser, pages_url: str
+) -> None:
+    """R1.1: if an action makes the page navigate a moment later (here, a dropdown whose
+    change handler sets location.href), observe reads the new page instead of crashing."""
+    browser.goto(f"{pages_url}/navigating-select.html")
+    nodes = observe(browser.page, ObservationConfig()).nodes
+    select_id = next(node.agent_id for node in nodes if node.role == "combobox")
+    assert select_id is not None
+    execute_action(browser, SelectAction(element_id=select_id, option="Simple page"))
+
+    observation = observe(browser.page, ObservationConfig())
+
+    assert observation.url == f"{pages_url}/simple.html"
+    assert observation.title == "Simple page"
+
+
+def test_observe_reraises_errors_that_are_not_navigation(
+    browser: Browser, pages_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1.1: only "page navigated away" errors are retried; anything else surfaces."""
+    calls = 0
+
+    def broken(page: object) -> list[PageNode]:
+        nonlocal calls
+        calls += 1
+        raise PlaywrightError("Target crashed")
+
+    monkeypatch.setattr("web_goal_agent.observation.observe.read_page_nodes", broken)
+    browser.goto(f"{pages_url}/simple.html")
+    with pytest.raises(PlaywrightError, match="Target crashed"):
+        observe(browser.page, ObservationConfig())
+    assert calls == 1
+
+
+def test_observe_gives_up_on_a_page_that_never_settles(
+    browser: Browser, pages_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1.1: a page that keeps navigating is retried a fixed number of times, then fails."""
+    calls = 0
+
+    def always_navigating(page: object) -> list[PageNode]:
+        nonlocal calls
+        calls += 1
+        raise PlaywrightError(
+            "Execution context was destroyed, most likely because of a navigation"
+        )
+
+    monkeypatch.setattr("web_goal_agent.observation.observe.read_page_nodes", always_navigating)
+    browser.goto(f"{pages_url}/simple.html")
+    with pytest.raises(PlaywrightError):
+        observe(browser.page, ObservationConfig())
+    assert calls == MAX_READ_ATTEMPTS
