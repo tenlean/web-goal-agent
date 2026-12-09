@@ -72,6 +72,8 @@ class EvalConfig(BaseModel):
 
     tasks_dir: Path = Path("evals/tasks")
     sites_dir: Path = Path("sites")
+    # Port the sites are served on; fixed so prompts don't change between runs. 0 = any.
+    port: int = Field(default=0, ge=0, le=65_535)
     # Sampling for eval runs, so a rerun or a comparison makes the same choices.
     # None leaves the model's own default. Applied to local models only.
     temperature: float | None = Field(default=None, ge=0)

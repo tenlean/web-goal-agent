@@ -76,6 +76,8 @@ def test_repository_config_fixes_eval_sampling() -> None:
     assert config.eval.seed == 42
     # eval --compare lets a GPU above 85°C cool for 10 minutes before the next half.
     assert (config.eval.cooldown_above_c, config.eval.cooldown_s) == (85, 600)
+    # A fixed port keeps page URLs, and so prompts, the same from run to run.
+    assert config.eval.port == 8765
 
 
 def test_eval_sampling_is_applied_to_the_local_model_only() -> None:

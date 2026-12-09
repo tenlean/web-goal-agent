@@ -28,6 +28,7 @@ from web_goal_agent.providers.base import (
 from web_goal_agent.providers.factory import create_chat_model
 from web_goal_agent.replay.viewer import INDEX_FILE, build_replays
 from web_goal_agent.safety.allowlist import allowlist_for_start
+from web_goal_agent.sites import SitesError
 
 app = typer.Typer(
     help="A browser agent that works toward a plain-English goal.",
@@ -212,6 +213,7 @@ EVAL_ERRORS = (
     ProviderUnavailableError,
     BrowserError,
     FileNotFoundError,
+    SitesError,
 )
 
 

@@ -28,6 +28,7 @@ allowed_domains = []
 [eval]
 tasks_dir = "evals/tasks"   # YAML task files (R7.1)
 sites_dir = "sites"         # static test sites, served locally during eval (N5)
+port = 8765                 # fixed, since page URLs are part of every prompt; 0 = any free port
 # Sampling for eval runs, applied to the local model so reruns and comparisons are
 # repeatable. Remove a line to keep the model's default. `run` uses [providers.ollama].
 temperature = 0.0

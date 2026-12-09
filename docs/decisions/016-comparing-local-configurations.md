@@ -66,6 +66,13 @@ Three things make such a comparison misleading if left alone:
 - Qwen3's authors advise against greedy decoding (temperature 0) in
   thinking mode, because it can repeat itself. The live runs are checked
   for this; the setting is one line to change if it shows up.
+- **The sites are served on a fixed port** (`[eval] port = 8765`). The
+  page URL is part of every prompt, so a random port made every run's
+  prompts different. With temperature 0 and seed 42 alone, a rerun of
+  six tasks changed one outcome and every step's token count; with the
+  fixed port too, three tasks rerun took the same actions to the same
+  answers, two of them token for token. The rest of the drift (one step
+  whose thinking differed in length) comes from Ollama and the GPU.
 - Temperature 0 with a seed is repeatable on the same machine and Ollama
   version, not necessarily across GPUs or versions.
 - A comparison of 25 tasks on two 8B models takes well over an hour on an

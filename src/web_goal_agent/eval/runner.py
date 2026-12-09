@@ -115,7 +115,8 @@ def run_eval(
     started_at = datetime.now()
     gpu_start = read_gpu()
     results: list[TaskResult] = []
-    with serve_directory(config.eval.sites_dir) as base_url, Browser(config.browser) as browser:
+    sites = serve_directory(config.eval.sites_dir, config.eval.port)
+    with sites as base_url, Browser(config.browser) as browser:
         for task in tasks:
             run_dir = eval_dir / task.name
             run_dir.mkdir(parents=True, exist_ok=True)
