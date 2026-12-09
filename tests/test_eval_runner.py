@@ -9,6 +9,7 @@ from web_goal_agent.agent.models import Outcome
 from web_goal_agent.agent.trace import load_trace
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig, EvalConfig
+from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
 from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
 from web_goal_agent.providers.base import ProviderError
@@ -258,9 +259,17 @@ def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
     config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR))
     done: list[TaskResult] = []
 
+    readings = iter([(parse_line(f"GPU, {temp}, 1800, 2115, 120, 90, 0x0"),) for temp in (60, 85)])
     result = run_eval(
-        [task("broken"), save_task, leak_check], config, model, tmp_path, on_task_done=done.append
+        [task("broken"), save_task, leak_check],
+        config,
+        model,
+        tmp_path,
+        on_task_done=done.append,
+        read_gpu=lambda: next(readings),
     )
+    # R7.4: the GPU is read once before the first task and once after the last.
+    assert [gpu.temperature_c for gpu in (*result.gpu_start, *result.gpu_end)] == [60, 85]
 
     broken, saved, fresh = result.results
     assert broken.outcome is None

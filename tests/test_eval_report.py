@@ -8,6 +8,7 @@ import pytest
 
 from web_goal_agent.agent.models import Outcome
 from web_goal_agent.eval.checks import CheckResult
+from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.report import format_report, summarise, write_results
 from web_goal_agent.eval.runner import EvalResult, TaskResult
 from web_goal_agent.providers.base import TokenUsage
@@ -207,6 +208,18 @@ def test_averages_and_model_speed(result: EvalResult) -> None:
     assert summary.output_tokens_per_s == pytest.approx(1_200 / 40)
     assert "Per completed task: 3.0 steps, 20s | Model output: 30.0 tokens/s" in format_report(
         timed
+    )
+
+
+def test_gpu_state_is_reported_when_it_was_read(result: EvalResult) -> None:
+    """R7.4: the GPU's state at the start and end of the run, to explain a slow run."""
+    assert "GPU (" not in format_report(result)
+    start = parse_line("RTX, 61, 1905, 2115, 150.2, 97, 0x0")
+    end = parse_line("RTX, 87, 1410, 2115, 128.4, 98, 0x40")
+    text = format_report(result.model_copy(update={"gpu_start": (start,), "gpu_end": (end,)}))
+    assert (
+        "GPU (RTX): at start 61°C, 1905/2115 MHz, 150 W, 97% busy | "
+        "at end 87°C, 1410/2115 MHz, 128 W, 98% busy, slowing down: thermal (hardware)" in text
     )
 
 

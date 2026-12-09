@@ -36,6 +36,7 @@ from web_goal_agent.agent.trace import EvalRecord, add_eval_record
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
 from web_goal_agent.eval.checks import CheckResult, run_checks
+from web_goal_agent.eval.gpu import GpuReading, read_gpus
 from web_goal_agent.eval.tasks import Task
 from web_goal_agent.providers.base import ChatModel, ProviderError, TokenUsage
 from web_goal_agent.sites import serve_directory
@@ -94,6 +95,9 @@ class EvalResult(BaseModel):
     # The [eval] sampling settings; they apply to local models only.
     temperature: float | None = None
     seed: int | None = None
+    # The GPU's state at the start and end, to explain a slow run (empty without nvidia-smi).
+    gpu_start: tuple[GpuReading, ...] = ()
+    gpu_end: tuple[GpuReading, ...] = ()
     eval_dir: Path
     results: tuple[TaskResult, ...]
 
@@ -105,9 +109,11 @@ def run_eval(
     eval_dir: Path,
     on_task_done: Callable[[TaskResult], None] | None = None,
     on_step: Callable[[Step], None] | None = None,
+    read_gpu: Callable[[], tuple[GpuReading, ...]] = read_gpus,
 ) -> EvalResult:
     """Run ``tasks`` one after another and return every result."""
     started_at = datetime.now()
+    gpu_start = read_gpu()
     results: list[TaskResult] = []
     with serve_directory(config.eval.sites_dir) as base_url, Browser(config.browser) as browser:
         for task in tasks:
@@ -124,6 +130,8 @@ def run_eval(
         model=model.model,
         temperature=config.eval.temperature,
         seed=config.eval.seed,
+        gpu_start=gpu_start,
+        gpu_end=read_gpu(),
         eval_dir=eval_dir,
         results=tuple(results),
     )

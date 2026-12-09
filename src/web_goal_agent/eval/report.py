@@ -167,6 +167,8 @@ def format_report(result: EvalResult) -> str:
         f"{', '.join(summary.served_models) or 'none'}"
     )
     lines.append(_sampling_line(result))
+    if result.gpu_start or result.gpu_end:
+        lines.append(gpu_line(result))
     if summary.fallback_calls:
         lines.append(
             f"Fallback model answered {summary.fallback_calls} of {summary.model_calls} calls, "
@@ -236,6 +238,14 @@ def _sampling_line(result: EvalResult) -> str:
     )
     seed = "no fixed seed" if result.seed is None else f"seed {result.seed}"
     return f"Sampling for local models: {temperature}, {seed}"
+
+
+def gpu_line(result: EvalResult) -> str:
+    """The GPU's state at the start and end of the run, e.g. to spot heat throttling."""
+    start = "; ".join(gpu.describe() for gpu in result.gpu_start) or "not read"
+    end = "; ".join(gpu.describe() for gpu in result.gpu_end) or "not read"
+    names = ", ".join(dict.fromkeys(gpu.name for gpu in (*result.gpu_start, *result.gpu_end)))
+    return f"GPU ({names}): at start {start} | at end {end}"
 
 
 def write_results(result: EvalResult) -> Path:
