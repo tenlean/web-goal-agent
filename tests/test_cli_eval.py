@@ -280,8 +280,8 @@ def test_compare_pauses_while_the_gpu_is_hot(
     assert result.exit_code == 0, result.output
     assert slept == [600]
     assert (
-        "GPU at 87°C, above 85°C: pausing 10 minutes to let it cool down before the next "
-        "configuration.\nGPU now at 70°C. Continuing." in result.output
+        "Unloading qwen3:8b.\nGPU at 87°C, above 85°C: pausing 10 minutes to let it cool "
+        "down before the next configuration.\nGPU now at 70°C. Continuing." in result.output
     )
 
 
@@ -299,6 +299,28 @@ def test_compare_goes_straight_on_when_the_gpu_is_cool(
     assert result.exit_code == 0, result.output
     assert slept == []
     assert "pausing" not in result.output
+
+
+def test_compare_unloads_the_first_model_before_the_second_half(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R7.5: the first model is unloaded between the halves, so it doesn't hold GPU memory
+    the second needs; each half's eval unloads its own model too (tested in the runner)."""
+    compare_project(project)
+    models: list[FakeChatModel] = []
+
+    def create(config: Any, **kwargs: Any) -> FakeChatModel:
+        models.append(FakeChatModel([], provider="ollama", model=config.providers.ollama.model))
+        return models[-1]
+
+    both = {"price": Outcome.SUCCESS, "cart": Outcome.SUCCESS}
+    use_compare_fakes(monkeypatch, {"qwen3:8b": both, "llama3.1:8b": both})
+    monkeypatch.setattr("web_goal_agent.cli.create_chat_model", create)
+    result = runner.invoke(app, ["eval", "--compare", "qwen.toml", "llama.toml"])
+
+    assert result.exit_code == 0, result.output
+    assert [model.unloads for model in models] == [1, 0]
+    assert result.output.index("Unloading qwen3:8b.") < result.output.index("== 2/2: llama")
 
 
 def test_compare_refuses_provider_and_model_flags(project: Path) -> None:

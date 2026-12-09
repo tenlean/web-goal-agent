@@ -78,6 +78,9 @@ class EvalConfig(BaseModel):
     # None leaves the model's own default. Applied to local models only.
     temperature: float | None = Field(default=None, ge=0)
     seed: int | None = None
+    # Unload the local model before each eval (and between the halves of --compare),
+    # so no prompt cached by an earlier run carries over into this one.
+    unload_model: bool = True
     # eval --compare: before the next configuration, pause cooldown_s if the GPU
     # is hotter than this, so heat from one run doesn't slow the next. None = never.
     cooldown_above_c: int | None = None

@@ -12,7 +12,7 @@ from web_goal_agent.config import AgentConfig, EvalConfig
 from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
 from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
-from web_goal_agent.providers.base import ProviderError
+from web_goal_agent.providers.base import ProviderError, ToolCall
 
 PAGES_DIR = Path(__file__).parent / "pages"
 COUNT_BUTTON = 2  # on actions.html; see test_loop.test_snapshot_ids_used_here_are_right
@@ -280,6 +280,31 @@ def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
     assert (tmp_path / "save" / "step-001.png").exists()
     assert result.provider == "fake"
     assert result.model == "fake-model"
+
+
+class _UnloadRecorder(FakeChatModel):
+    """Records when the model was unloaded relative to the requests it answered."""
+
+    def __init__(self, replies: list[ToolCall | str | Exception]) -> None:
+        super().__init__(replies)
+        self.unloaded_after: list[int] = []
+
+    def unload(self) -> None:
+        self.unloaded_after.append(len(self.requests))
+
+
+@pytest.mark.parametrize("unload", [True, False])
+def test_eval_unloads_the_model_before_the_first_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser, unload: bool
+) -> None:
+    """R7.5: each eval starts with the model unloaded, clearing Ollama's prompt cache,
+    unless [eval] unload_model is off."""
+    monkeypatch.setattr("web_goal_agent.eval.runner.Browser", lambda config: _Borrowed(browser))
+    model = _UnloadRecorder([tool("finish", answer="Done"), verdict(True)])
+    config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR, unload_model=unload))
+    run_eval([task("one")], config, model, tmp_path, read_gpu=lambda: ())
+    assert model.unloaded_after == ([0] if unload else [])
+    assert len(model.requests) == 2
 
 
 class _Borrowed:

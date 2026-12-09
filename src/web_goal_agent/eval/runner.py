@@ -17,6 +17,10 @@ A task designed to fail (R7.3) can't be done, so a claimed success there
 is always ``false_success``. Such a task went as planned when its final
 outcome is the one it expects.
 
+Before the first task, the local model is unloaded (``[eval] unload_model``),
+which also clears the prompts Ollama has cached, so a rerun starts from the
+same state.
+
 An error stops only that task; it's recorded and the suite moves on, so
 one bad task can't throw away the results of the others. Provider and
 browser errors are expected; anything else is recorded with its type so
@@ -113,6 +117,9 @@ def run_eval(
 ) -> EvalResult:
     """Run ``tasks`` one after another and return every result."""
     started_at = datetime.now()
+    if config.eval.unload_model:
+        # Start with nothing cached: an earlier run's prompts could change what the model writes.
+        model.unload()
     gpu_start = read_gpu()
     results: list[TaskResult] = []
     sites = serve_directory(config.eval.sites_dir, config.eval.port)

@@ -211,6 +211,7 @@ EVAL_ERRORS = (
     ConfigError,
     TaskFileError,
     ProviderUnavailableError,
+    ProviderError,
     BrowserError,
     FileNotFoundError,
     SitesError,
@@ -239,7 +240,7 @@ def _compare(
             zip(overlays, comparison_labels(overlays), configs, models, strict=True), start=1
         ):
             if number > 1:
-                _cool_down(config)
+                _between_halves(configs[number - 2], models[number - 2])
             typer.echo(f"== {number}/{len(overlays)}: {label} ({overlay}) ==")
             eval_dir = compare_dir / label
             eval_dir.mkdir()
@@ -296,6 +297,14 @@ def _run_suite(
     typer.echo(format_report(result))
     typer.echo(f"\nResults saved to {write_results(result)}")
     return result
+
+
+def _between_halves(previous_config: AgentConfig, previous_model: ChatModel) -> None:
+    """Free the GPU of the model just run, then let it cool down if it's hot."""
+    if previous_config.eval.unload_model:
+        typer.echo(f"Unloading {previous_model.model}.")
+        previous_model.unload()
+    _cool_down(previous_config)
 
 
 def _cool_down(config: AgentConfig) -> None:

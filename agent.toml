@@ -35,6 +35,10 @@ port = 8765                 # fixed, since page URLs are part of every prompt; 0
 # Remove a line to keep the model's default. `run` uses [providers.ollama].
 temperature = 0.6
 seed = 42
+# Unload the model before each eval and between the halves of --compare: Ollama keeps a
+# cache of earlier prompts while a model stays loaded, which a seed doesn't control.
+# Unloading stops the model for every client of the Ollama server.
+unload_model = true
 # eval --compare: pause before the next configuration while the GPU is hotter than this,
 # so the second model isn't slowed by heat the first one left. Remove to never pause.
 cooldown_above_c = 85
