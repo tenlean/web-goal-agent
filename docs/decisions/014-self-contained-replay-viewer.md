@@ -65,7 +65,8 @@ is hostile by design (the prompt-injection pages, 012).
 ## Consequences
 
 - A viewer is a little larger than its screenshots: base64 adds a third.
-  A typical 10-step run is about 1 MB.
+  On the test sites it is about 55 KB per step, so a 10-step run is
+  about 0.6 MB.
 - The viewer needs JavaScript. Without it, only the empty layout shows.
 - The outline assumes the screenshot is the viewport at a device scale
   factor of 1, which is how the browser is launched. A page that moves

@@ -60,8 +60,8 @@ debugging.
 
 - A run folder is self-describing: `run.json` plus `step-NNN.png`, enough
   for the replay viewer (014) with nothing else.
-- A trace is roughly 10 KB per step. Screenshots are by far the largest
-  part of a run folder.
+- A trace is about 5 KB per step on the test sites. Screenshots are by
+  far the largest part of a run folder.
 - A process killed outright (SIGKILL, power loss) leaves `status:
   running`. The viewer says the run was stopped before it finished.
 - Errored eval tasks keep their partial trace, but get no `eval`
