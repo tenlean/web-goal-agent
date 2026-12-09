@@ -219,9 +219,23 @@ def test_crashed_run_can_be_replayed(browser: Browser, pages_url: str, tmp_path:
     page = open_replay(browser, build_replay(tmp_path))
     assert page.locator("#outcome").text_content() == "errored"
     assert page.locator("#run-banner").text_content() == (
-        "The run crashed: ProviderError: Ollama timed out"
+        "The run crashed during step 2: ProviderError: Ollama timed out"
     )
     assert page.locator("#failure-banner").is_visible()
+
+
+def test_run_that_crashed_in_its_first_step_says_so(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    with pytest.raises(ProviderError):
+        record_run(browser, pages_url, tmp_path, [ProviderError("Ollama timed out")])
+    page = open_replay(browser, build_replay(tmp_path))
+    assert page.locator("#no-steps").text_content() == (
+        "The run crashed before its first step was recorded."
+    )
+    assert (page.locator("#run-banner").text_content() or "").startswith(
+        "The run crashed during step 1:"
+    )
 
 
 def test_run_with_no_steps_can_be_replayed(browser: Browser, tmp_path: Path) -> None:

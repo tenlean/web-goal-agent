@@ -164,8 +164,9 @@ function renderHeader() {
   }
 
   if (run.status === "errored") {
+    // The step in progress when it crashed wasn't recorded.
     $("run-banner").hidden = false;
-    setText("run-banner", `The run crashed: ${run.error}`);
+    setText("run-banner", `The run crashed during step ${steps.length + 1}: ${run.error}`);
   } else if (run.status === "running") {
     $("run-banner").hidden = false;
     setText("run-banner", "The run was still going when this trace was last saved: it was stopped before it could finish.");
@@ -269,6 +270,7 @@ function stepFromHash() {
 renderHeader();
 if (steps.length === 0) {
   $("no-steps").hidden = false;
+  if (run.status === "errored") setText("no-steps", "The run crashed before its first step was recorded.");
 } else {
   $("step").hidden = false;
   renderTimeline();
