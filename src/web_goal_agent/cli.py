@@ -9,6 +9,7 @@ import typer
 
 from web_goal_agent.agent.loop import Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
+from web_goal_agent.agent.trace import TRACE_FILE, TraceError
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig, ConfigError, load_config
 from web_goal_agent.eval.report import format_report, write_results
@@ -17,6 +18,7 @@ from web_goal_agent.eval.tasks import TaskFileError, load_tasks, select_tasks
 from web_goal_agent.observation.observe import observe
 from web_goal_agent.providers.base import ModelCall, ProviderError, ProviderUnavailableError
 from web_goal_agent.providers.factory import create_chat_model
+from web_goal_agent.replay.viewer import build_replays
 from web_goal_agent.safety.allowlist import allowlist_for_start
 
 app = typer.Typer(
@@ -106,6 +108,7 @@ def run(
 ) -> None:
     """Work toward GOAL in a browser, starting at --start, until it's done or the agent stops."""
     started = time.perf_counter()
+    run_dir: Path | None = None
     try:
         config = apply_overrides(
             load_config(config_path),
@@ -128,6 +131,8 @@ def run(
             result = agent.run(goal, start)
     except (ConfigError, ProviderUnavailableError, ProviderError, BrowserError) as error:
         typer.echo(f"Error: {error}", err=True)
+        if run_dir is not None and (run_dir / TRACE_FILE).is_file():
+            typer.echo(f"The steps taken so far are saved. {replay_hint(run_dir)}", err=True)
         raise typer.Exit(code=EXIT_ERROR) from error
 
     typer.echo("")
@@ -186,8 +191,38 @@ def eval_command(
     typer.echo("")
     typer.echo(format_report(result))
     typer.echo(f"\nResults saved to {write_results(result)}")
+    typer.echo(replay_hint(eval_dir))
     if not all(task_result.succeeded for task_result in result.results):
         raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
+
+
+@app.command()
+def replay(
+    run_dir: Annotated[
+        Path,
+        typer.Argument(
+            help="A run folder, or an eval folder to build a viewer for every task.",
+            exists=True,
+            file_okay=False,
+        ),
+    ],
+) -> None:
+    """Build an HTML viewer to step through a recorded run, screenshot by screenshot."""
+    try:
+        paths = build_replays(run_dir)
+    except TraceError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=EXIT_ERROR) from error
+
+    if len(paths) == 1:
+        typer.echo(f"Replay saved to {paths[0]}")
+    else:
+        typer.echo(f"Built {len(paths) - 1} replays. Open the index: {paths[0]}")
+
+
+def replay_hint(folder: Path) -> str:
+    """The command that builds a viewer for a run or eval folder."""
+    return f"Replay it: uv run agent replay {folder}"
 
 
 def apply_overrides(
@@ -253,7 +288,8 @@ def format_summary(result: RunResult, elapsed_s: float) -> str:
     if result.fallback_calls:
         total_calls = sum(len(step.model_calls) for step in result.steps)
         lines.append(f"Fallback model answered {result.fallback_calls} of {total_calls} calls")
-    lines.append(f"Screenshots: {result.run_dir}")
+    lines.append(f"Trace and screenshots: {result.run_dir}")
+    lines.append(replay_hint(result.run_dir))
     return "\n".join(lines)
 
 

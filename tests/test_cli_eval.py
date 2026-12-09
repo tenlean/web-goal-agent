@@ -92,6 +92,7 @@ def test_eval_prints_progress_report_and_saves_results(
     assert "Success rate: 2/2 completed (100.0%) | Errored: 0" in result.output
     saved = list((project / "runs").glob("*-eval/results.json"))
     assert len(saved) == 1
+    assert f"Replay it: uv run agent replay {saved[0].parent.relative_to(project)}" in result.output
 
 
 def test_eval_exit_code_flags_unsuccessful_tasks(

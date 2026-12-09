@@ -120,6 +120,8 @@ def test_summary_reports_outcome_totals_and_models(tmp_path: Path) -> None:
     assert lines[2] == "Steps: 1 | Tokens: 3,000 in, 80 out | Cost: $0.0120 | Time: 12.3s"
     assert lines[3] == "Models that answered: claude-opus-4-8, qwen3:8b"
     assert lines[4] == "Fallback model answered 1 of 2 calls"
+    assert lines[5] == f"Trace and screenshots: {tmp_path}"
+    assert lines[6] == f"Replay it: uv run agent replay {tmp_path}"
 
 
 def test_summary_says_when_cost_is_unknown(tmp_path: Path) -> None:
