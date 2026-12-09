@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run replay</title>
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="card">
+    <div class="eyebrow" id="model"></div>
+    <h1 id="goal"></h1>
+    <div class="outcome-row">
+      <span class="badge" id="outcome"></span>
+      <span class="outcome-detail" id="outcome-detail"></span>
+    </div>
+    <div class="eyebrow" id="agent-outcome" hidden></div>
+    <dl class="totals" id="totals"></dl>
+    <ul class="checks" id="checks" hidden></ul>
+    <div class="banner error" id="run-banner" hidden></div>
+  </header>
+
+  <nav class="timeline" id="timeline" aria-label="Steps"></nav>
+
+  <p class="empty" id="no-steps" hidden>No steps were taken.</p>
+
+  <main id="step" hidden>
+    <div class="controls">
+      <button type="button" id="prev">&larr; Previous</button>
+      <span class="position" id="position"></span>
+      <button type="button" id="next">Next &rarr;</button>
+      <span class="hint">&larr; / &rarr; keys step through the run</span>
+    </div>
+    <div class="banner failure" id="failure-banner" hidden></div>
+    <div class="step-grid">
+      <figure class="shot">
+        <div class="shot-frame" id="shot-frame">
+          <img id="screenshot" alt="">
+          <div class="missing" id="no-screenshot" hidden>No screenshot for this step.</div>
+          <div class="target-box" id="target-box" hidden></div>
+        </div>
+        <figcaption id="url"></figcaption>
+      </figure>
+      <div class="details">
+        <section class="card">
+          <h2>Page</h2>
+          <div id="title"></div>
+        </section>
+        <section class="card">
+          <h2>Action</h2>
+          <code class="action" id="action"></code>
+          <div class="result" id="result"></div>
+          <div class="call" id="call"></div>
+        </section>
+        <section class="card">
+          <h2>Reasoning</h2>
+          <pre class="reasoning" id="reasoning"></pre>
+        </section>
+        <section class="card" id="verification" hidden>
+          <h2>Answer check</h2>
+          <div id="verdict"></div>
+          <div class="call" id="verification-call"></div>
+        </section>
+        <details class="card">
+          <summary>What the model saw</summary>
+          <pre id="snapshot"></pre>
+        </details>
+      </div>
+    </div>
+  </main>
+
+  <details class="card settings">
+    <summary>Settings for this run</summary>
+    <pre id="config"></pre>
+  </details>
+</div>
+
+<script type="application/json" id="run-data">/* RUN DATA */</script>
+<script>
+"use strict";
+// Page-derived text (titles, URLs, page text, reasoning) is untrusted: it is
+// only ever set with textContent, never inserted as HTML.
+const run = JSON.parse(document.getElementById("run-data").textContent);
+const steps = run.steps;
+let current = 0;
+
+const $ = (id) => document.getElementById(id);
+const setText = (id, text) => { $(id).textContent = text ?? ""; };
+const number = (n) => n.toLocaleString("en-US");
+const cost = (usd) => (usd === null ? "unknown" : "$" + usd.toFixed(4));
+const seconds = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)}s`);
+const tokens = (t) => `${number(t.input_tokens)} in / ${number(t.output_tokens)} out tokens`;
+
+function outcomeLabel() {
+  return run.status === "errored" ? "errored" : run.final_outcome ?? "still running";
+}
+
+function outcomeTone() {
+  if (run.status !== "finished") return "error";
+  return run.final_outcome === "success" ? "success" : "failure";
+}
+
+function describeCall(call) {
+  if (!call) return "Model not asked.";
+  let who = call.served_model;
+  if (call.fallback_used) who += ` (fallback for ${call.requested_model})`;
+  return `${who} · ${tokens(call.tokens)} · ${seconds(call.latency_ms / 1000)} · ${cost(call.cost_usd)}`;
+}
+
+function addTotal(label, value) {
+  const row = document.createElement("div");
+  const term = document.createElement("dt");
+  const detail = document.createElement("dd");
+  term.textContent = label;
+  detail.textContent = value;
+  row.append(term, detail);
+  $("totals").append(row);
+}
+
+function renderHeader() {
+  document.title = `Replay: ${run.goal}`;
+  setText("model", `${run.provider} / ${run.model} · ${run.start_url}`);
+  setText("goal", run.goal);
+  setText("outcome", outcomeLabel());
+  $("outcome").classList.add(outcomeTone());
+  if (run.answer !== null) setText("outcome-detail", `Answer: ${run.answer}`);
+  else setText("outcome-detail", run.reason);
+  if (run.eval && run.eval.outcome !== run.outcome) {
+    $("agent-outcome").hidden = false;
+    setText("agent-outcome", `The agent reported ${run.outcome}; the eval's checks decided ${run.eval.outcome}. ${run.eval.reason}`);
+  }
+
+  const t = run.totals;
+  addTotal("Steps", number(t.steps));
+  addTotal("Time", seconds(run.duration_s));
+  addTotal("Tokens", `${number(t.tokens.input_tokens)} in / ${number(t.tokens.output_tokens)} out`);
+  addTotal("Cost", cost(t.cost_usd));
+  addTotal("Answered by", t.served_models.join(", ") || "no model");
+  if (t.fallback_calls) addTotal("Fallback answers", `${t.fallback_calls} of ${t.model_calls} calls`);
+  if (run.eval) addTotal("Task", run.eval.task);
+
+  if (run.eval && run.eval.checks.length) {
+    $("checks").hidden = false;
+    for (const check of run.eval.checks) {
+      const item = document.createElement("li");
+      item.className = check.passed ? "passed" : "failed";
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = check.passed ? "✓" : "✗";
+      const text = document.createElement("span");
+      text.textContent = check.check;
+      item.append(mark, text);
+      if (check.detail) {
+        const detail = document.createElement("span");
+        detail.className = "detail";
+        detail.textContent = `(${check.detail})`;
+        item.append(detail);
+      }
+      $("checks").append(item);
+    }
+  }
+
+  if (run.status === "errored") {
+    $("run-banner").hidden = false;
+    setText("run-banner", `The run crashed: ${run.error}`);
+  } else if (run.status === "running") {
+    $("run-banner").hidden = false;
+    setText("run-banner", "The run was still going when this trace was last saved: it was stopped before it could finish.");
+  }
+  setText("config", JSON.stringify(run.config, null, 2));
+}
+
+function renderTimeline() {
+  steps.forEach((step, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = step.number;
+    button.title = step.action_text ?? "(no action)";
+    button.setAttribute("aria-label", `Step ${step.number}: ${button.title}`);
+    if (step.number === run.failure_step) button.classList.add("failure");
+    else if (!step.result.ok) button.classList.add("has-error");
+    button.addEventListener("click", () => show(index));
+    $("timeline").append(button);
+  });
+}
+
+function failureMessage() {
+  if (run.status === "errored") return `The run crashed after this step: ${run.error}`;
+  if (run.status === "running") return "The trace ends at this step.";
+  return `The run ended here: ${run.final_outcome}` + (run.reason ? ` — ${run.reason}` : "");
+}
+
+function show(index) {
+  current = Math.max(0, Math.min(index, steps.length - 1));
+  const step = steps[current];
+  $("timeline").querySelectorAll("button").forEach((button, i) => {
+    if (i === current) button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  });
+  $("prev").disabled = current === 0;
+  $("next").disabled = current === steps.length - 1;
+  setText("position", `Step ${step.number} of ${steps.length}`);
+  history.replaceState(null, "", `#step-${step.number}`);
+
+  const isFailure = step.number === run.failure_step;
+  $("failure-banner").hidden = !isFailure;
+  if (isFailure) setText("failure-banner", failureMessage());
+
+  $("screenshot").hidden = !step.screenshot;
+  $("no-screenshot").hidden = Boolean(step.screenshot);
+  if (step.screenshot) {
+    $("screenshot").src = step.screenshot;
+    $("screenshot").alt = `Screenshot at step ${step.number}`;
+  }
+  setText("url", step.url);
+  setText("title", step.title || "(no title)");
+
+  setText("action", step.action_text ?? "(no action)");
+  setText("result", step.result_text);
+  $("result").className = "result " + (step.result.ok ? "ok" : "not-ok");
+  setText("call", `${describeCall(step.model_call)} · step took ${seconds(step.duration_ms / 1000)}`);
+  setText("reasoning", step.reasoning || "(no reasoning recorded)");
+
+  $("verification").hidden = !step.verification;
+  if (step.verification) {
+    const verdict = step.verification.passed ? "Passed" : "Rejected";
+    setText("verdict", `${verdict}: ${step.verification.reason}`);
+    setText("verification-call", describeCall(step.verification.model_call));
+  }
+
+  let snapshot = step.snapshot ? step.snapshot.text : "(no snapshot recorded)";
+  if (step.snapshot && step.snapshot.truncated) {
+    snapshot += `\n[... ${step.snapshot.omitted_lines} more lines not shown to the model]`;
+  }
+  setText("snapshot", snapshot);
+}
+
+function stepFromHash() {
+  const match = /^#step-(\d+)$/.exec(location.hash);
+  if (!match) return null;
+  const index = steps.findIndex((step) => step.number === Number(match[1]));
+  return index === -1 ? null : index;
+}
+
+renderHeader();
+if (steps.length === 0) {
+  $("no-steps").hidden = false;
+} else {
+  $("step").hidden = false;
+  renderTimeline();
+  $("prev").addEventListener("click", () => show(current - 1));
+  $("next").addEventListener("click", () => show(current + 1));
+  document.addEventListener("keydown", (event) => {
+    if (event.target.closest("input, textarea, select")) return;
+    if (event.key === "ArrowLeft") show(current - 1);
+    else if (event.key === "ArrowRight") show(current + 1);
+    else if (event.key === "Home") show(0);
+    else if (event.key === "End") show(steps.length - 1);
+  });
+  window.addEventListener("hashchange", () => {
+    const index = stepFromHash();
+    if (index !== null && index !== current) show(index);
+  });
+  show(stepFromHash() ?? 0);
+}
+</script>
+</body>
+</html>
