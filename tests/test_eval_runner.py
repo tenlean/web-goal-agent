@@ -96,6 +96,74 @@ def test_other_outcomes_are_kept(browser: Browser, pages_url: str, tmp_path: Pat
     assert [check.passed for check in result.checks] == [False]
 
 
+IMPOSSIBLE_TASK = Task(
+    name="impossible",
+    goal="Click the purple button.",
+    start="actions.html",
+    expect=Outcome.GAVE_UP,
+)
+
+
+def test_designed_to_fail_task_that_fails_as_expected(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.3/R7.4: a task designed to fail went as planned if it ends with its expected outcome."""
+    result = run_one(
+        browser, pages_url, tmp_path, IMPOSSIBLE_TASK, [tool("give_up", reason="No such button")]
+    )
+    assert result.outcome is Outcome.GAVE_UP
+    assert result.designed_to_fail
+    assert result.went_as_expected
+    assert result.checks == ()
+    trace = load_trace(tmp_path)
+    assert trace.eval is not None
+    assert trace.eval.expected is Outcome.GAVE_UP
+
+
+def test_designed_to_fail_task_that_fails_another_way(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.4: ending with a different failure is reported as not going as planned."""
+    config_task = IMPOSSIBLE_TASK.model_copy(update={"max_steps": 1})
+    result = run_one(
+        browser, pages_url, tmp_path, config_task, [tool("click", element_id=COUNT_BUTTON)]
+    )
+    assert result.outcome is Outcome.STEP_BUDGET
+    assert not result.went_as_expected
+
+
+def test_claimed_success_on_a_designed_to_fail_task_is_false_success(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.3/R4: a goal that can't be done can't have been done, whatever the verifier said."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        IMPOSSIBLE_TASK,
+        [tool("finish", answer="Clicked it"), verdict(True)],
+    )
+    assert result.agent_outcome is Outcome.SUCCESS
+    assert result.outcome is Outcome.FALSE_SUCCESS
+    assert result.reason == (
+        "Claimed success on a task designed to fail; a correct run ends as gave_up."
+    )
+    assert not result.went_as_expected
+
+
+def test_regular_task_goes_as_expected_only_on_success(tmp_path: Path) -> None:
+    """R7.4: a regular task went as planned only if it succeeded; an errored run never did."""
+
+    def result(outcome: Outcome | None, expected: Outcome | None = None) -> TaskResult:
+        return TaskResult(
+            task="t", site="s", goal="g", outcome=outcome, expected=expected, run_dir=tmp_path
+        )
+
+    assert result(Outcome.SUCCESS).went_as_expected
+    assert not result(Outcome.GAVE_UP).went_as_expected
+    assert not result(None, expected=Outcome.BLOCKED).went_as_expected
+
+
 def test_task_step_budget_overrides_config(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:

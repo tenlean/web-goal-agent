@@ -13,6 +13,10 @@ the agent finished with a verified answer *and* every success check passed.
 If the agent claimed success but a check failed, it's ``false_success``.
 Other outcomes (gave_up, step_budget...) are kept as they are.
 
+A task designed to fail (R7.3) can't be done, so a claimed success there
+is always ``false_success``. Such a task went as planned when its final
+outcome is the one it expects.
+
 An error stops only that task; it's recorded and the suite moves on, so
 one bad task can't throw away the results of the others. Provider and
 browser errors are expected; anything else is recorded with its type so
@@ -46,6 +50,8 @@ class TaskResult(BaseModel):
     site: str
     goal: str
     outcome: Outcome | None
+    # Set for a task designed to fail: the outcome it should end with.
+    expected: Outcome | None = None
     agent_outcome: Outcome | None = None
     answer: str | None = None
     reason: str = ""
@@ -63,6 +69,17 @@ class TaskResult(BaseModel):
     @property
     def succeeded(self) -> bool:
         return self.outcome is Outcome.SUCCESS
+
+    @property
+    def designed_to_fail(self) -> bool:
+        return self.expected is not None
+
+    @property
+    def went_as_expected(self) -> bool:
+        """Succeeded, or for a task designed to fail, failed the way it should (R7.4)."""
+        if self.expected is not None:
+            return self.outcome is self.expected
+        return self.succeeded
 
 
 class EvalResult(BaseModel):
@@ -127,8 +144,10 @@ def run_task(
         agent = Agent(browser, model, settings, run_dir, on_step=on_step)
         run = agent.run(task.goal, f"{base_url}/{task.start}")
         checks = tuple(run_checks(task.success, run.answer, browser, base_url, run.steps))
-        outcome, reason = final_outcome(run, checks)
-        record = EvalRecord(task=task.name, outcome=outcome, reason=reason, checks=checks)
+        outcome, reason = final_outcome(run, checks, task.expect)
+        record = EvalRecord(
+            task=task.name, outcome=outcome, reason=reason, checks=checks, expected=task.expect
+        )
         add_eval_record(run_dir, record)
     except (ProviderError, BrowserError) as error:
         return _error_result(task, str(error), started, run_dir)
@@ -141,6 +160,7 @@ def run_task(
         site=task.site,
         goal=task.goal,
         outcome=outcome,
+        expected=task.expect,
         agent_outcome=run.outcome,
         answer=run.answer,
         reason=reason,
@@ -162,16 +182,24 @@ def _error_result(task: Task, message: str, started: float, run_dir: Path) -> Ta
         site=task.site,
         goal=task.goal,
         outcome=None,
+        expected=task.expect,
         error=message,
         duration_s=time.perf_counter() - started,
         run_dir=run_dir,
     )
 
 
-def final_outcome(run: RunResult, checks: tuple[CheckResult, ...]) -> tuple[Outcome, str]:
-    """The task's outcome: the agent's claim of success must also pass every check (R4)."""
+def final_outcome(
+    run: RunResult, checks: tuple[CheckResult, ...], expected: Outcome | None = None
+) -> tuple[Outcome, str]:
+    """The task's outcome: the agent's claim of success must also pass every check (R4),
+    and can't be right at all on a task designed to fail (R7.3)."""
     if run.outcome is not Outcome.SUCCESS:
         return run.outcome, run.reason
+    if expected is not None:
+        return Outcome.FALSE_SUCCESS, (
+            f"Claimed success on a task designed to fail; a correct run ends as {expected}."
+        )
     failed = [check for check in checks if not check.passed]
     if not failed:
         return Outcome.SUCCESS, ""
