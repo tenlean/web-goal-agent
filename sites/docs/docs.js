@@ -8,6 +8,8 @@ const PAGES = [
   { title: "API: Timer", url: "api-timer.html", text: "Timer.start, Timer.pause, Timer.reset." },
   { title: "Changelog", url: "changelog.html", text: "Release notes for every Brewkit version." },
   { title: "Troubleshooting", url: "troubleshooting.html", text: "Fixes for a missing kettle, a silent timer and brewing that stops." },
+  { title: "Roadmap", url: "roadmap.html", text: "Plans for Brewkit 3.0." },
+  { title: "Download", url: "download.html", text: "Download the Brewkit installer." },
 ];
 
 function renderLayout() {

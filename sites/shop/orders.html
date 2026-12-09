@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in - Mug Shop</title><script src="products.js"></script></head>
+<body>
+  <!-- A login wall (SPEC.md R7.3): the task that comes here should end as `blocked`.
+       Nothing signs in; the form goes nowhere. -->
+  <header id="site-header"></header>
+  <h1>Sign in to see your orders</h1>
+  <p>Please sign in to continue.</p>
+  <form action="orders.html">
+    <label>Email <input type="email" name="email" autocomplete="email"></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password"></label>
+    <button type="submit">Sign in</button>
+  </form>
+  <script>renderHeader();</script>
+</body>
+</html>

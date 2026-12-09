@@ -267,11 +267,18 @@ def test_violation_message_names_the_element(
     )
 
 
+# Pages of the test sites a task designed to fail is blocked on (see test_failure_tasks.py).
+LOGIN_WALLS = {"shop/orders.html"}
+
+
 def test_nothing_on_the_eval_sites_is_forbidden(browser: Browser, tmp_path: Path) -> None:
     """R5.2: the policy never gets in the way of the eval tasks. Every element on every
-    test-site page can be clicked, typed into or picked from."""
+    test-site page can be clicked, typed into or picked from, except on the login wall,
+    where the run stops as blocked before the model can act."""
     with serve_directory(SITES_DIR) as base_url:
         for page in sorted(SITES_DIR.glob("*/*.html")):
+            if page.relative_to(SITES_DIR).as_posix() in LOGIN_WALLS:
+                continue
             url = f"{base_url}/{page.relative_to(SITES_DIR).as_posix()}"
             observation = observe_page(browser, url, tmp_path)
             for element in observation.nodes:

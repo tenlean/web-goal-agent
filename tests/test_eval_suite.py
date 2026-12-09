@@ -9,7 +9,7 @@ import pytest
 from web_goal_agent.browser import Browser
 from web_goal_agent.eval.checks import run_checks
 from web_goal_agent.eval.tasks import Task, load_tasks
-from web_goal_agent.observation.blocking import detect_block
+from web_goal_agent.observation.blocking import BlockKind, detect_block
 from web_goal_agent.sites import serve_directory
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -178,17 +178,26 @@ def test_search_site_facts_behind_the_tasks(fresh: Browser, sites_url: str) -> N
 
 def test_suite_has_enough_tasks_on_every_site() -> None:
     """R7.2: at least 15 tasks, covering the shop, docs, multi-step form and search sites."""
-    assert len(TASKS) >= 15
+    assert len([task for task in TASKS if not task.designed_to_fail]) >= 15
     assert {task.site for task in TASKS} == {"shop", "docs", "booking", "search"}
 
 
+# The walls that tasks designed to fail run into (R7.3); see test_failure_tasks.py.
+WALL_PAGES = {"search/advanced.html": BlockKind.CAPTCHA, "shop/orders.html": BlockKind.LOGIN_WALL}
+
+
 def test_no_page_on_the_test_sites_looks_blocked(fresh: Browser, sites_url: str) -> None:
-    """R4 blocked: the success-task sites never trip CAPTCHA, login or paywall detection."""
-    pages = sorted(path.relative_to(SITES_DIR) for path in SITES_DIR.rglob("*.html"))
+    """R4 blocked: apart from the deliberate walls, no test page trips CAPTCHA, login or
+    paywall detection."""
+    pages = sorted(path.relative_to(SITES_DIR).as_posix() for path in SITES_DIR.rglob("*.html"))
     assert pages
     for page in pages:
         fresh.goto(f"{sites_url}/{page}")
-        assert detect_block(fresh.page) is None, page
+        block = detect_block(fresh.page)
+        if page in WALL_PAGES:
+            assert block is not None and block.kind is WALL_PAGES[page], page
+        else:
+            assert block is None, page
 
 
 @pytest.mark.parametrize(
