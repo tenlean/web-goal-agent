@@ -12,11 +12,13 @@ from playwright.sync_api import Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from web_goal_agent.actions.models import (
+    Action,
     ActionError,
     ActionResult,
     BackAction,
     BrowserAction,
     ClickAction,
+    ElementBox,
     NavigateAction,
     ScrollAction,
     SelectAction,
@@ -29,6 +31,8 @@ from web_goal_agent.observation.accessibility import selector_for
 SCROLL_FRACTION = 0.8
 # How long to wait for a page started by an action (e.g. a link click) to load.
 SETTLE_TIMEOUT_MS = 5_000
+# How long to wait when measuring where an element is.
+BOX_TIMEOUT_MS = 1_000
 
 
 def execute_action(browser: Browser, action: BrowserAction) -> ActionResult:
@@ -43,6 +47,23 @@ def execute_action(browser: Browser, action: BrowserAction) -> ActionResult:
         return ActionResult.failure(ActionError.NOT_INTERACTABLE, _first_line(error.message))
     _wait_until_settled(browser.page)
     return result
+
+
+def element_box(page: Page, action: Action) -> ElementBox | None:
+    """Where the element an action targets is in the viewport, or None if it has none.
+
+    Measured before the action runs, so it matches the step's screenshot.
+    """
+    if not isinstance(action, ClickAction | TypeAction | SelectAction):
+        return None
+    element = _element(page, action.element_id)
+    if element is None:
+        return None
+    try:
+        box = element.bounding_box(timeout=BOX_TIMEOUT_MS)
+    except PlaywrightError:
+        return None
+    return ElementBox.model_validate(box) if box is not None else None
 
 
 def _run(browser: Browser, action: BrowserAction) -> ActionResult:

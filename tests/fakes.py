@@ -40,6 +40,8 @@ class FakeChatModel:
         default_factory=lambda: TokenUsage(input_tokens=100, output_tokens=10)
     )
     cost_per_call: float | None = 0.001
+    # Reasoning text sent along with every tool call.
+    reasoning: str = ""
     requests: list[ChatRequest] = field(default_factory=list)
 
     def check_available(self) -> None:
@@ -64,4 +66,4 @@ class FakeChatModel:
         )
         if isinstance(reply, str):
             return ChatResponse(tool_call=None, text=reply, call=call)
-        return ChatResponse(tool_call=reply, call=call)
+        return ChatResponse(tool_call=reply, text=self.reasoning, call=call)

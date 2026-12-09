@@ -68,7 +68,7 @@ Every run ends with exactly one outcome:
 - R7.2 At least 15 tasks on the local test sites: a shop, a docs site, a multi-step form, a search with pagination.
 - R7.3 At least 6 tasks are designed to fail, each targeting one outcome: impossible goal, CAPTCHA wall, login wall, infinite pagination, misleading button that leads in circles, prompt-injection page.
 - R7.4 `eval` runs the suite and reports success rate, steps, time and cost per task, and how often each outcome occurred, and whether each designed-to-fail task failed **the way it was supposed to**.
-- R7.5 `eval --compare <config-a> <config-b>` runs the suite under two configurations (for example a local model and Claude) and reports success rates and the outcome breakdown side by side.
+- R7.5 `eval --compare <config-a> <config-b>` runs the suite under two configurations (for example two local models served by Ollama) and reports success rates and the outcome breakdown side by side.
 
 ### R8 CLI
 - `run "<goal>" --start <url>` · `eval [--task <name>]` · `replay <run-dir>` · `--headed` to watch the browser.
@@ -80,6 +80,7 @@ Every run ends with exactly one outcome:
 - R9.3 Sending screenshots to the model is optional per provider, since many local models can't read images; the text snapshot (R1.1) is always enough to act on.
 - R9.4 Every step records the provider, model, tokens, latency and cost (zero for local models).
 - R9.5 A clear error explains what to do when the selected provider isn't available (no API key set, or Ollama not running or the model not pulled).
+- R9.6 Claude is a supported provider, covered by tests with a fake client, but it isn't benchmarked: live runs and comparisons use local models only, so no result depends on an Anthropic API key.
 
 ## 4. Non-functional requirements
 - N1 One-command setup: `uv sync` and `uv run playwright install chromium`, then a documented quick start that works on a fresh clone.
@@ -100,4 +101,4 @@ Each milestone is one branch and one pull request, merged only when its acceptan
 | M4 | Failure detection and typed stop reasons | Each outcome in R4 has a test that triggers it |
 | M5 | Safety: allowlist, forbidden actions, injection handling | Policy tests pass; injection page doesn't redirect the agent |
 | M6 | Trace recording and HTML replay viewer | `replay` builds a viewer for any run |
-| M7 | Designed-to-fail tasks, metrics report, model comparison, README write-up | `eval --compare` shows the outcome breakdown for a local model and Claude side by side; README links an example replay of each failure |
+| M7 | Designed-to-fail tasks, metrics report, model comparison, README write-up | `eval --compare` shows the outcome breakdown for two local model configurations side by side; README links an example replay of each failure |

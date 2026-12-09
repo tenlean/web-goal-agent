@@ -9,7 +9,7 @@ A browser agent that takes a goal in plain English and works through web pages u
 - **Browse step by step**: observe the page, choose one action, check the result, repeat
 - **Stop cleanly** with a typed outcome: success, gave up, stuck in a loop, out of budget, blocked by a CAPTCHA or login, policy violation, or false success
 - **Stay safe**: domain allowlist, no payments or credentials, page text treated as data rather than instructions
-- **Run for free** on a local model, or with Claude, and compare the two on the same tasks
+- **Run for free** on local models, compared side by side on the same tasks; Claude is supported too
 - **Record everything**: every step's screenshot, action and result, with an HTML replay viewer
 - **Prove it** with an evaluation suite on local test sites, including tasks designed to make it fail
 
@@ -67,7 +67,7 @@ Answer: The price of the Blue Mug is $12.50.
 To use Claude instead, set `ANTHROPIC_API_KEY` (see [`.env.example`](.env.example)) and add
 `--provider anthropic`. `--model`, `--max-steps`, `--max-seconds`, `--max-cost`,
 `--allow DOMAIN` and `--headed` are also available.
-Screenshots of every step are saved under `runs/`.
+Every run is recorded under `runs/` and can be replayed (see [Traces and replay](#traces-and-replay)).
 
 ### Run the evaluation suite
 
@@ -99,8 +99,8 @@ Outcomes: success 14, step_budget 1, false_success 1
 Totals: 64 steps, 16m 44s, 85,854 in / 42,833 out tokens, cost $0.0000
 ```
 
-Full results for each run are saved as `runs/<timestamp>-eval/results.json`, with screenshots of
-every step.
+Full results are saved as `runs/<timestamp>-eval/results.json`, with each task's trace and
+screenshots in its own folder beside it.
 
 ### How a run ends
 
@@ -145,6 +145,34 @@ Why it works this way, and what it doesn't cover:
 [010](docs/decisions/010-network-level-allowlist.md),
 [011](docs/decisions/011-forbidden-action-policy.md),
 [012](docs/decisions/012-prompt-injection-defences.md).
+
+### Traces and replay
+
+Every run writes `run.json` in its run folder as it goes, next to a screenshot of each step.
+It holds the goal, the settings and model, how the run ended, totals for tokens, cost and
+time, and for every step:
+- the page text the model saw;
+- its reasoning;
+- the action and its result;
+- the answer check, if there was one;
+- tokens and timing.
+
+A run that crashes keeps every step it finished and is marked `errored`.
+
+```bash
+uv run agent replay runs/20261209-142501-what-is-the-price-of-the-blue-mug
+uv run agent replay runs/20261209-150000-eval    # a viewer per task, plus index.html
+```
+
+`replay` writes `replay.html`, a single file with the screenshots inlined that opens offline
+and can be shared. Step through with the buttons, the arrow keys or the timeline. The step the
+run ended on is highlighted in red with the reason, and steps whose action failed are amber.
+The element each step clicked, typed into or selected is outlined on its screenshot.
+`replay.html#step-4` opens on step 4. Page text is shown as text and never run, so a hostile
+page can't script the viewer.
+
+Why: [013](docs/decisions/013-run-trace-format.md),
+[014](docs/decisions/014-self-contained-replay-viewer.md).
 
 ## Development
 

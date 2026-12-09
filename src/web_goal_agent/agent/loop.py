@@ -8,7 +8,8 @@ Each step:
 3. **validate**: check the tool call is a well-formed action that fits the
    current page;
 4. **act**: run it in the browser, or handle extract / finish / give_up;
-5. **record**: keep a Step with the action, result, reasoning and model call.
+5. **record**: keep a Step with the action, result, reasoning and model call,
+   and save it to the run's trace, ``run.json`` (R6.1).
 
 If the page is a CAPTCHA, login wall or paywall, the run stops as `blocked`
 before the model is asked anything: the agent never tries to get past one.
@@ -25,16 +26,17 @@ The run stops when the model finishes or gives up, or the step budget runs out.
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from web_goal_agent.actions.execute import execute_action
+from web_goal_agent.actions.execute import element_box, execute_action
 from web_goal_agent.actions.models import (
     Action,
     ActionError,
     ActionResult,
     BrowserAction,
+    ElementBox,
     ExtractAction,
     FinishAction,
     GiveUpAction,
@@ -45,6 +47,7 @@ from web_goal_agent.actions.validate import validate_action
 from web_goal_agent.agent.models import Outcome, RunResult, Step, Verification
 from web_goal_agent.agent.monitor import RunMonitor, Stop, page_fingerprint
 from web_goal_agent.agent.prompt import SYSTEM_PROMPT, build_step_prompt
+from web_goal_agent.agent.trace import TraceWriter
 from web_goal_agent.agent.verify import verify_answer
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
@@ -67,6 +70,7 @@ class _Decision:
     result: ActionResult
     stop: Stop | None = None
     verification: Verification | None = None
+    target_box: ElementBox | None = None
 
 
 @dataclass
@@ -100,7 +104,30 @@ class Agent:
         self._clock = clock
 
     def run(self, goal: str, start_url: str) -> RunResult:
-        """Run until a stop condition and return the outcome with every step."""
+        """Run until a stop condition and return the outcome with every step.
+
+        The run is recorded in ``run.json`` in the run folder as it goes
+        (R6.1). If the run crashes, the trace is marked errored and the
+        error is raised again.
+        """
+        trace = TraceWriter(
+            self._run_dir,
+            goal=goal,
+            start_url=start_url,
+            provider=self._model.provider,
+            model=self._model.model,
+            config=self._config,
+            clock=self._clock,
+        )
+        try:
+            result = self._run(goal, start_url, trace)
+        except BaseException as error:
+            trace.fail(error)
+            raise
+        trace.finish(result)
+        return result
+
+    def _run(self, goal: str, start_url: str, trace: TraceWriter) -> RunResult:
         allowlist = allowlist_for_start(self._config.safety.allowed_domains, start_url)
         state = _RunState(goal=goal, steps=[], notes=[], allowlist=allowlist)
         self._browser.guard_navigation(allowlist.allows)
@@ -118,6 +145,7 @@ class Agent:
 
             step, stop = self._take_step(state, number)
             state.steps.append(step)
+            trace.add_step(step)
             if self._on_step is not None:
                 self._on_step(step)
             # The agent's own decision (finish, give up) comes first; then the monitor's.
@@ -165,6 +193,7 @@ class Agent:
                 url=observation.url,
                 title=observation.title,
                 page_fingerprint=page_fingerprint(observation),
+                snapshot=observation.snapshot,
                 action=None,
                 result=ActionResult.failure(ActionError.BLOCKED, block.describe()),
                 screenshot_path=screenshot_path,
@@ -180,12 +209,14 @@ class Agent:
             url=observation.url,
             title=observation.title,
             page_fingerprint=page_fingerprint(observation),
+            snapshot=observation.snapshot,
             action=decision.action,
             result=decision.result,
             reasoning=response.text,
             model_call=response.call,
             verification=decision.verification,
             screenshot_path=screenshot_path,
+            target_box=decision.target_box,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
         return step, decision.stop
@@ -227,6 +258,12 @@ class Agent:
         if invalid is not None:
             return _Decision(action, invalid)
 
+        # Measured before anything runs, so a replay can outline it on the screenshot.
+        box = element_box(self._browser.page, action)
+        return replace(self._carry_out(action, observation, state), target_box=box)
+
+    def _carry_out(self, action: Action, observation: Observation, state: _RunState) -> _Decision:
+        """Check a valid action against the allowlist and policy, then run it."""
         if isinstance(action, NavigateAction) and not state.allowlist.allows(action.url):
             # Refused before the browser does anything, and the run ends (R5.1).
             reason = (
