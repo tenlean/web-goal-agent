@@ -1,6 +1,7 @@
 """A local model served by Ollama (SPEC.md R9).
 
-This is the only module that imports the ``ollama`` SDK. Ollama has no
+This is the only module that imports the ``ollama`` SDK (and ``httpx``, the
+HTTP library under it, whose timeouts the SDK lets through). Ollama has no
 equivalent of tool_choice, so a reply may have no tool call (the loop
 handles that) or several (we take the first; the agent acts once per step).
 Local models cost nothing, so cost is always $0.
@@ -10,6 +11,7 @@ import os
 import time
 from typing import Any
 
+import httpx
 import ollama
 
 from web_goal_agent.config import OllamaConfig
@@ -74,7 +76,13 @@ class OllamaChatModel:
                 think=self._config.think,
                 options={"num_ctx": self._config.context_tokens},
             )
-        except (ollama.ResponseError, ConnectionError) as error:
+        except httpx.TimeoutException as error:
+            raise ProviderError(
+                f"Ollama didn't answer within {self._config.timeout_s:.0f}s. The model may be "
+                "too slow on this machine, or the GPU busy with other work. To wait longer, "
+                "raise timeout_s in [providers.ollama] in agent.toml."
+            ) from error
+        except (ollama.ResponseError, ConnectionError, httpx.HTTPError) as error:
             raise ProviderError(f"Ollama call failed: {error}") from error
         latency_ms = round((time.perf_counter() - started) * 1000)
         return parse_chat_response(response, self.model, latency_ms)

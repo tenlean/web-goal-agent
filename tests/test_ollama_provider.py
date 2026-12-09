@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import ollama
 import pytest
 
@@ -121,6 +122,28 @@ def test_call_failure_is_a_provider_error() -> None:
 
     model = OllamaChatModel(CONFIG, client=SimpleNamespace(chat=chat))  # type: ignore[arg-type]
     with pytest.raises(ProviderError, match="out of memory"):
+        model.chat(REQUEST)
+
+
+def test_timeout_is_a_provider_error_that_says_what_to_do() -> None:
+    """R9.5: a model too slow to answer is a provider failure, not an unexpected crash."""
+
+    def chat(**kwargs: Any) -> None:
+        raise httpx.ReadTimeout("timed out")
+
+    model = OllamaChatModel(CONFIG, client=SimpleNamespace(chat=chat))  # type: ignore[arg-type]
+    with pytest.raises(ProviderError, match=r"didn't answer within 300s.*timeout_s"):
+        model.chat(REQUEST)
+
+
+def test_other_http_errors_are_provider_errors() -> None:
+    """R9.5: a dropped connection mid-call is reported as a provider failure."""
+
+    def chat(**kwargs: Any) -> None:
+        raise httpx.RemoteProtocolError("Server disconnected")
+
+    model = OllamaChatModel(CONFIG, client=SimpleNamespace(chat=chat))  # type: ignore[arg-type]
+    with pytest.raises(ProviderError, match="Server disconnected"):
         model.chat(REQUEST)
 
 
