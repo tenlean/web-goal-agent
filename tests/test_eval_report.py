@@ -11,7 +11,7 @@ from web_goal_agent.eval.checks import CheckResult
 from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.report import format_report, summarise, write_results
 from web_goal_agent.eval.runner import EvalResult, TaskResult
-from web_goal_agent.providers.base import TokenUsage
+from web_goal_agent.providers.base import ModelMemory, TokenUsage
 
 PASS = CheckResult(check='answer contains "x"', passed=True)
 FAIL = CheckResult(check='answer contains "y"', passed=False, detail="Answer: z")
@@ -220,6 +220,36 @@ def test_gpu_state_is_reported_when_it_was_read(result: EvalResult) -> None:
     assert (
         "GPU (RTX): at start 61°C, 1905/2115 MHz, 150 W, 97% busy | "
         "at end 87°C, 1410/2115 MHz, 128 W, 98% busy, slowing down: thermal (hardware)" in text
+    )
+
+
+FULL = ModelMemory(size_bytes=6_200_000_000, vram_bytes=6_200_000_000)
+PARTLY = ModelMemory(size_bytes=6_200_000_000, vram_bytes=5_300_000_000)
+
+
+def test_model_memory_is_reported_when_it_was_read(result: EvalResult) -> None:
+    """R7.4: how much of a local model was on the GPU; a hosted model has no line."""
+    assert "Model memory" not in format_report(result)
+    on_gpu = [task.model_copy(update={"model_memory": FULL}) for task in result.results[:3]]
+    text = format_report(result.model_copy(update={"results": (*on_gpu, result.results[3])}))
+    assert "Model memory: 100% on the GPU (6.2 GB), read after 3 of 4 tasks" in text
+
+
+def test_model_partly_on_the_cpu_is_flagged(result: EvalResult) -> None:
+    """R7.4: a model that didn't fit on the GPU is called out, since it can change results."""
+    memories = (FULL, PARTLY, PARTLY, None)
+    tasks = tuple(
+        task.model_copy(update={"model_memory": memory})
+        for task, memory in zip(result.results, memories, strict=True)
+    )
+    partly = result.model_copy(update={"results": tasks})
+    summary = summarise(partly)
+    assert summary.least_on_gpu == PARTLY
+    assert summary.tasks_partly_on_cpu == ("cart", "docs")
+    assert (
+        "Model memory: as little as 85% on the GPU (5.3 of 6.2 GB), read after 3 of 4 tasks. "
+        "Partly on the CPU after 2 of them: slower, and results may differ from a run fully "
+        "on the GPU" in format_report(partly)
     )
 
 

@@ -12,7 +12,7 @@ from web_goal_agent.config import AgentConfig, EvalConfig
 from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
 from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
-from web_goal_agent.providers.base import ProviderError, ToolCall
+from web_goal_agent.providers.base import ModelMemory, ProviderError, ToolCall
 
 PAGES_DIR = Path(__file__).parent / "pages"
 COUNT_BUTTON = 2  # on actions.html; see test_loop.test_snapshot_ids_used_here_are_right
@@ -305,6 +305,18 @@ def test_eval_unloads_the_model_before_the_first_task(
     run_eval([task("one")], config, model, tmp_path, read_gpu=lambda: ())
     assert model.unloaded_after == ([0] if unload else [])
     assert len(model.requests) == 2
+
+
+def test_eval_records_how_much_of_the_model_was_on_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser
+) -> None:
+    """R7.4: each task records the model's share of GPU memory, read after the task."""
+    monkeypatch.setattr("web_goal_agent.eval.runner.Browser", lambda config: _Borrowed(browser))
+    memory = ModelMemory(size_bytes=6_000, vram_bytes=5_000)
+    model = FakeChatModel([tool("finish", answer="Done"), verdict(True)], memory=memory)
+    config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR))
+    result = run_eval([task("one")], config, model, tmp_path, read_gpu=lambda: ())
+    assert result.results[0].model_memory == memory
 
 
 class _Borrowed:

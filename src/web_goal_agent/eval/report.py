@@ -10,6 +10,10 @@ Tasks designed to fail (R7.3) can't succeed, so they are kept out of the
 success rate. They get their own line instead: how many failed the way
 they were designed to, and which didn't.
 
+A local model's share of GPU memory is recorded after each task. A model
+that didn't fit ran partly on the CPU, which can change its results, so a
+comparison should check both sides were fully on the GPU.
+
 Errored runs (a provider outage, a harness bug) say nothing about the
 agent, so they are kept out of the rates and the outcome counts, and
 shown as their own count right next to each rate. They are never
@@ -24,7 +28,7 @@ from pydantic import BaseModel, ConfigDict
 
 from web_goal_agent.agent.models import Outcome
 from web_goal_agent.eval.runner import EvalResult, TaskResult
-from web_goal_agent.providers.base import TokenUsage
+from web_goal_agent.providers.base import ModelMemory, TokenUsage
 
 ERROR_LABEL = "error"
 RESULTS_FILE = "results.json"
@@ -73,6 +77,11 @@ class EvalSummary(BaseModel):
     fallback_calls: int
     served_models: tuple[str, ...]
     tasks_with_fallback: tuple[str, ...]
+    # A local model's memory after each task: the reading with the least on the GPU,
+    # how many tasks were read, and the tasks where part of the model was on the CPU.
+    least_on_gpu: ModelMemory | None = None
+    memory_readings: int = 0
+    tasks_partly_on_cpu: tuple[str, ...] = ()
 
 
 def summarise(result: EvalResult) -> EvalSummary:
@@ -84,6 +93,7 @@ def summarise(result: EvalResult) -> EvalSummary:
     costs = [task.cost_usd for task in tasks]
     tokens = sum((task.tokens for task in tasks), TokenUsage())
     model_seconds = sum(task.model_seconds for task in tasks)
+    memory = [(task.task, task.model_memory) for task in tasks if task.model_memory is not None]
     return EvalSummary(
         tasks=len(tasks),
         completed=len(completed),
@@ -104,6 +114,9 @@ def summarise(result: EvalResult) -> EvalSummary:
         fallback_calls=sum(task.fallback_calls for task in tasks),
         served_models=tuple(dict.fromkeys(m for task in tasks for m in task.served_models)),
         tasks_with_fallback=tuple(task.task for task in tasks if task.fallback_calls),
+        least_on_gpu=min((m for _, m in memory), key=lambda m: m.gpu_share, default=None),
+        memory_readings=len(memory),
+        tasks_partly_on_cpu=tuple(name for name, m in memory if not m.fully_on_gpu),
     )
 
 
@@ -169,6 +182,9 @@ def format_report(result: EvalResult) -> str:
     lines.append(_sampling_line(result))
     if result.gpu_start or result.gpu_end:
         lines.append(gpu_line(result))
+    memory = memory_line(summary)
+    if memory is not None:
+        lines.append(memory)
     if summary.fallback_calls:
         lines.append(
             f"Fallback model answered {summary.fallback_calls} of {summary.model_calls} calls, "
@@ -246,6 +262,22 @@ def gpu_line(result: EvalResult) -> str:
     end = "; ".join(gpu.describe() for gpu in result.gpu_end) or "not read"
     names = ", ".join(dict.fromkeys(gpu.name for gpu in (*result.gpu_start, *result.gpu_end)))
     return f"GPU ({names}): at start {start} | at end {end}"
+
+
+def memory_line(summary: EvalSummary) -> str | None:
+    """How much of the local model was on the GPU, flagging tasks where some was on the CPU;
+    None if it wasn't read (a hosted model, say)."""
+    memory = summary.least_on_gpu
+    if memory is None:
+        return None
+    read = f"read after {summary.memory_readings} of {summary.tasks} tasks"
+    if not summary.tasks_partly_on_cpu:
+        return f"Model memory: {memory.describe()}, {read}"
+    return (
+        f"Model memory: as little as {memory.describe()}, {read}. Partly on the CPU after "
+        f"{len(summary.tasks_partly_on_cpu)} of them: slower, and results may differ from "
+        "a run fully on the GPU"
+    )
 
 
 def write_results(result: EvalResult) -> Path:

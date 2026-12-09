@@ -3,8 +3,9 @@
 ``eval --compare A B`` runs the suite once per configuration, then this
 module lines the results up side by side: the success rate, how many
 tasks designed to fail failed as designed, the outcome breakdown, cost
-in steps, time and model speed, and each task's outcome under each
-configuration, with the tasks where they differ marked.
+in steps, time and model speed, how much of each model was on the GPU,
+and each task's outcome under each configuration, with the tasks where
+they differ marked.
 """
 
 import json
@@ -98,6 +99,7 @@ def _summary_rows(sides: Sequence[ComparedConfig], summaries: list[EvalSummary])
             *(_number(summary.output_tokens_per_s, "{:.1f} tokens/s") for summary in summaries),
         ],
         ["Total time", *(format_duration(summary.duration_s) for summary in summaries)],
+        ["On the GPU", *(_gpu_cell(summary) for summary in summaries)],
         [
             "Tokens in / out",
             *(
@@ -157,6 +159,16 @@ def _outcome_label(result: TaskResult | None) -> str:
     if result is None:
         return "not run"
     return ERROR_LABEL if result.outcome is None else str(result.outcome)
+
+
+def _gpu_cell(summary: EvalSummary) -> str:
+    """The least of the model that was on the GPU, and how many tasks ran partly on the CPU."""
+    if summary.least_on_gpu is None:
+        return "n/a"
+    share = f"{summary.least_on_gpu.gpu_share:.0%}"
+    if summary.tasks_partly_on_cpu:
+        return f"{share} (partly CPU in {len(summary.tasks_partly_on_cpu)})"
+    return share
 
 
 def _rate_cell(group: RateSummary) -> str:

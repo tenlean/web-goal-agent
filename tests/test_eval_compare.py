@@ -7,7 +7,7 @@ from pathlib import Path
 from web_goal_agent.agent.models import Outcome
 from web_goal_agent.eval.compare import ComparedConfig, format_comparison, write_comparison
 from web_goal_agent.eval.runner import EvalResult, TaskResult
-from web_goal_agent.providers.base import TokenUsage
+from web_goal_agent.providers.base import ModelMemory, TokenUsage
 
 
 def task(
@@ -79,6 +79,24 @@ def test_summary_side_by_side() -> None:
     assert rows(text, "Errored") == ["0", "of", "4", "1", "of", "4"]
     assert rows(text, "Steps per task") == ["2.0", "2.7"]
     assert rows(text, "Model output") == ["20.0", "tokens/s", "20.0", "tokens/s"]
+
+
+def test_share_of_each_model_on_the_gpu_side_by_side() -> None:
+    """R7.5: a model partly on the CPU is visible next to one fully on the GPU."""
+    assert rows(format_comparison(SIDES), "On the GPU") == ["n/a", "n/a"]
+    full = ModelMemory(size_bytes=5_000, vram_bytes=5_000)
+    partly = ModelMemory(size_bytes=6_000, vram_bytes=5_100)
+
+    def with_memory(compared: ComparedConfig, memory: ModelMemory) -> ComparedConfig:
+        tasks = tuple(
+            t.model_copy(update={"model_memory": memory}) for t in compared.result.results
+        )
+        return compared.model_copy(
+            update={"result": compared.result.model_copy(update={"results": tasks})}
+        )
+
+    text = format_comparison([with_memory(SIDES[0], full), with_memory(SIDES[1], partly)])
+    assert rows(text, "On the GPU") == ["100%", "85%", "(partly", "CPU", "in", "4)"]
 
 
 def test_outcome_breakdown_side_by_side() -> None:

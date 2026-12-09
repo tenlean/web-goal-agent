@@ -19,7 +19,8 @@ outcome is the one it expects.
 
 Before the first task, the local model is unloaded (``[eval] unload_model``),
 which also clears the prompts Ollama has cached, so a rerun starts from the
-same state.
+same state. After each task, the runner records how much of the model was
+on the GPU, since a model that doesn't fit runs partly on the CPU.
 
 An error stops only that task; it's recorded and the suite moves on, so
 one bad task can't throw away the results of the others. Provider and
@@ -42,7 +43,7 @@ from web_goal_agent.config import AgentConfig
 from web_goal_agent.eval.checks import CheckResult, run_checks
 from web_goal_agent.eval.gpu import GpuReading, read_gpus
 from web_goal_agent.eval.tasks import Task
-from web_goal_agent.providers.base import ChatModel, ProviderError, TokenUsage
+from web_goal_agent.providers.base import ChatModel, ModelMemory, ProviderError, TokenUsage
 from web_goal_agent.sites import serve_directory
 
 
@@ -70,6 +71,8 @@ class TaskResult(BaseModel):
     model_seconds: float = 0.0
     fallback_calls: int = 0
     served_models: tuple[str, ...] = ()
+    # How much of a local model was on the GPU when the task ended (None: hosted or not read).
+    model_memory: ModelMemory | None = None
     run_dir: Path
 
     @property
@@ -129,6 +132,8 @@ def run_eval(
             run_dir.mkdir(parents=True, exist_ok=True)
             browser.new_session()
             result = run_task(task, config, model, browser, base_url, run_dir, on_step)
+            # Read while the model is still loaded; a part on the CPU can change results.
+            result = result.model_copy(update={"model_memory": model.memory_use()})
             results.append(result)
             if on_task_done is not None:
                 on_task_done(result)
