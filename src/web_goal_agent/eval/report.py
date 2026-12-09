@@ -157,7 +157,7 @@ def format_report(result: EvalResult) -> str:
         )
     )
     lines.append(
-        f"Totals: {summary.steps} steps, {_duration(summary.duration_s)}, "
+        f"Totals: {summary.steps} steps, {format_duration(summary.duration_s)}, "
         f"{summary.tokens.input_tokens:,} in / {summary.tokens.output_tokens:,} out tokens, "
         f"cost {_cost(summary.cost_usd)}"
     )
@@ -226,7 +226,7 @@ def _averages_line(summary: EvalSummary) -> str:
     speed = "n/a" if summary.output_tokens_per_s is None else f"{summary.output_tokens_per_s:.1f}"
     return (
         f"Per completed task: {summary.mean_steps:.1f} steps, "
-        f"{_duration(summary.mean_duration_s)} | Model output: {speed} tokens/s"
+        f"{format_duration(summary.mean_duration_s)} | Model output: {speed} tokens/s"
     )
 
 
@@ -294,6 +294,6 @@ def _cost(cost: float | None) -> str:
     return "unknown" if cost is None else f"${cost:.4f}"
 
 
-def _duration(seconds: float) -> str:
+def format_duration(seconds: float) -> str:
     minutes, secs = divmod(round(seconds), 60)
     return f"{minutes}m {secs:02d}s" if minutes else f"{secs}s"
