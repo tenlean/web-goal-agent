@@ -70,9 +70,9 @@ def test_non_positive_budget_is_rejected(tmp_path: Path) -> None:
 
 
 def test_repository_config_fixes_eval_sampling() -> None:
-    """R7.5: eval runs use temperature 0 and a fixed seed, so comparisons are repeatable."""
+    """R7.5: eval runs use a fixed temperature and seed, so comparisons are repeatable."""
     config = load_config(REPO_ROOT / "agent.toml")
-    assert config.eval.temperature == 0
+    assert config.eval.temperature == 0.6
     assert config.eval.seed == 42
     # eval --compare lets a GPU above 85°C cool for 10 minutes before the next half.
     assert (config.eval.cooldown_above_c, config.eval.cooldown_s) == (85, 600)

@@ -30,8 +30,10 @@ tasks_dir = "evals/tasks"   # YAML task files (R7.1)
 sites_dir = "sites"         # static test sites, served locally during eval (N5)
 port = 8765                 # fixed, since page URLs are part of every prompt; 0 = any free port
 # Sampling for eval runs, applied to the local model so reruns and comparisons are
-# repeatable. Remove a line to keep the model's default. `run` uses [providers.ollama].
-temperature = 0.0
+# repeatable: the seed fixes the random choices. 0.6 is what Qwen3 (thinking) and
+# Llama 3.1 both recommend; at 0, qwen3 can think in circles until it times out.
+# Remove a line to keep the model's default. `run` uses [providers.ollama].
+temperature = 0.6
 seed = 42
 # eval --compare: pause before the next configuration while the GPU is hotter than this,
 # so the second model isn't slowed by heat the first one left. Remove to never pause.
