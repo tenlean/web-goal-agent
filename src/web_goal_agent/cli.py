@@ -3,6 +3,7 @@
 import time
 from collections.abc import Callable
 from pathlib import Path
+from time import sleep
 from typing import Annotated
 
 import typer
@@ -11,15 +12,23 @@ from web_goal_agent.agent.loop import Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
 from web_goal_agent.agent.trace import TRACE_FILE, TraceError
 from web_goal_agent.browser import Browser, BrowserError
-from web_goal_agent.config import AgentConfig, ConfigError, load_config
+from web_goal_agent.config import AgentConfig, ConfigError, load_config, with_eval_sampling
+from web_goal_agent.eval.compare import ComparedConfig, format_comparison, write_comparison
+from web_goal_agent.eval.gpu import hottest_gpu, read_gpus
 from web_goal_agent.eval.report import format_report, write_results
-from web_goal_agent.eval.runner import TaskResult, run_eval
-from web_goal_agent.eval.tasks import TaskFileError, load_tasks, select_tasks
+from web_goal_agent.eval.runner import EvalResult, TaskResult, run_eval
+from web_goal_agent.eval.tasks import Task, TaskFileError, load_tasks, select_tasks
 from web_goal_agent.observation.observe import observe
-from web_goal_agent.providers.base import ModelCall, ProviderError, ProviderUnavailableError
+from web_goal_agent.providers.base import (
+    ChatModel,
+    ModelCall,
+    ProviderError,
+    ProviderUnavailableError,
+)
 from web_goal_agent.providers.factory import create_chat_model
-from web_goal_agent.replay.viewer import build_replays
+from web_goal_agent.replay.viewer import INDEX_FILE, build_replays
 from web_goal_agent.safety.allowlist import allowlist_for_start
+from web_goal_agent.sites import SitesError
 
 app = typer.Typer(
     help="A browser agent that works toward a plain-English goal.",
@@ -154,46 +163,167 @@ def eval_command(
     model: Annotated[
         str | None, typer.Option("--model", help="Model name for the provider. Overrides config.")
     ] = None,
+    compare: Annotated[
+        tuple[Path, Path] | None,
+        typer.Option(
+            "--compare",
+            help="Run the suite under two config overlays merged onto --config, e.g. "
+            "configs/qwen3-8b.toml configs/llama3.1-8b.toml, and compare them side by side.",
+        ),
+    ] = None,
     headed: HeadedOption = False,
     show_steps: Annotated[
         bool, typer.Option("--steps", help="Also print every step of every task.")
     ] = False,
 ) -> None:
     """Run the eval tasks on the local test sites and report the success rate."""
+    on_step = _print_step if show_steps else None
+    if compare is not None:
+        if provider or model:
+            typer.echo(
+                "Error: --compare takes the provider and model from its config files; "
+                "leave out --provider and --model.",
+                err=True,
+            )
+            raise typer.Exit(code=EXIT_ERROR)
+        _compare(compare, config_path, task, headed, on_step)
+        return
+
     try:
-        config = apply_overrides(
-            load_config(config_path), headed=headed, max_chars=None, max_steps=None
-        )
+        config = _eval_config(config_path, None, headed)
         tasks = select_tasks(load_tasks(config.eval.tasks_dir), task)
         chat_model = create_chat_model(config, provider=provider, model=model)
         chat_model.check_available()
         eval_dir = new_run_dir(config.agent.runs_dir, "eval")
-        typer.echo(f"Model: {chat_model.provider} / {chat_model.model}")
-        typer.echo(f"Tasks: {len(tasks)} | Results folder: {eval_dir}\n")
-        result = run_eval(
-            tasks,
-            config,
-            chat_model,
-            eval_dir,
-            on_task_done=_task_printer(len(tasks)),
-            on_step=_print_step if show_steps else None,
-        )
-    except (
-        ConfigError,
-        TaskFileError,
-        ProviderUnavailableError,
-        BrowserError,
-        FileNotFoundError,
-    ) as error:
+        result = _run_suite(tasks, config, chat_model, eval_dir, on_step)
+    except EVAL_ERRORS as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=EXIT_ERROR) from error
 
+    typer.echo(replay_hint(eval_dir))
+    # Exit 0 only if every task went as planned: succeeded, or failed the way it was designed to.
+    if not all(task_result.went_as_expected for task_result in result.results):
+        raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
+
+
+# Errors that stop an eval before or between tasks (errors inside a task are recorded).
+EVAL_ERRORS = (
+    ConfigError,
+    TaskFileError,
+    ProviderUnavailableError,
+    ProviderError,
+    BrowserError,
+    FileNotFoundError,
+    SitesError,
+)
+
+
+def _compare(
+    overlays: tuple[Path, Path],
+    config_path: Path,
+    task: str | None,
+    headed: bool,
+    on_step: Callable[[Step], None] | None,
+) -> None:
+    """Run the suite under each overlay in turn, then print them side by side (R7.5)."""
+    try:
+        configs = [_eval_config(config_path, overlay, headed) for overlay in overlays]
+        models = [create_chat_model(config) for config in configs]
+        # Check both models before the first, long, half starts.
+        for chat_model in models:
+            chat_model.check_available()
+        tasks = select_tasks(load_tasks(configs[0].eval.tasks_dir), task)
+        compare_dir = new_run_dir(configs[0].agent.runs_dir, "compare")
+        typer.echo(f"Comparing {len(overlays)} configurations. Results folder: {compare_dir}\n")
+        sides = []
+        for number, (overlay, label, config, chat_model) in enumerate(
+            zip(overlays, comparison_labels(overlays), configs, models, strict=True), start=1
+        ):
+            if number > 1:
+                _between_halves(configs[number - 2], models[number - 2])
+            typer.echo(f"== {number}/{len(overlays)}: {label} ({overlay}) ==")
+            eval_dir = compare_dir / label
+            eval_dir.mkdir()
+            result = _run_suite(tasks, config, chat_model, eval_dir, on_step)
+            sides.append(ComparedConfig(label=label, config_file=overlay, result=result))
+            typer.echo("")
+    except EVAL_ERRORS as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=EXIT_ERROR) from error
+
+    typer.echo(format_comparison(sides))
+    typer.echo(f"\nComparison saved to {write_comparison(compare_dir, sides)}")
+    typer.echo(replay_hint(compare_dir))
+    went_as_planned = (task.went_as_expected for side in sides for task in side.result.results)
+    if not all(went_as_planned):
+        raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
+
+
+def comparison_labels(overlays: tuple[Path, ...]) -> list[str]:
+    """A short name for each configuration: its file name, numbered if two are the same."""
+    stems = [overlay.stem for overlay in overlays]
+    if len(set(stems)) == len(stems):
+        return stems
+    return [f"{number}-{stem}" for number, stem in enumerate(stems, start=1)]
+
+
+def _eval_config(config_path: Path, overlay: Path | None, headed: bool) -> AgentConfig:
+    """The config for an eval: the file (plus overlay), --headed, and the eval's sampling."""
+    config = load_config(config_path, overlay)
+    return with_eval_sampling(
+        apply_overrides(config, headed=headed, max_chars=None, max_steps=None)
+    )
+
+
+def _run_suite(
+    tasks: list[Task],
+    config: AgentConfig,
+    chat_model: ChatModel,
+    eval_dir: Path,
+    on_step: Callable[[Step], None] | None,
+) -> EvalResult:
+    """Run the tasks, print progress and the report, and save results.json."""
+    typer.echo(f"Model: {chat_model.provider} / {chat_model.model}")
+    typer.echo(f"Tasks: {len(tasks)} | Results folder: {eval_dir}\n")
+    result = run_eval(
+        tasks,
+        config,
+        chat_model,
+        eval_dir,
+        on_task_done=_task_printer(len(tasks)),
+        on_step=on_step,
+    )
     typer.echo("")
     typer.echo(format_report(result))
     typer.echo(f"\nResults saved to {write_results(result)}")
-    typer.echo(replay_hint(eval_dir))
-    if not all(task_result.succeeded for task_result in result.results):
-        raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
+    return result
+
+
+def _between_halves(previous_config: AgentConfig, previous_model: ChatModel) -> None:
+    """Free the GPU of the model just run, then let it cool down if it's hot."""
+    if previous_config.eval.unload_model:
+        typer.echo(f"Unloading {previous_model.model}.")
+        previous_model.unload()
+    _cool_down(previous_config)
+
+
+def _cool_down(config: AgentConfig) -> None:
+    """Between the halves of a comparison, let a hot GPU cool down first, so the second
+    configuration isn't slowed by heat the first one left behind."""
+    limit = config.eval.cooldown_above_c
+    if limit is None:
+        return
+    temperature = hottest_gpu(read_gpus())
+    if temperature is None or temperature <= limit:
+        return
+    minutes = config.eval.cooldown_s / 60
+    typer.echo(
+        f"GPU at {temperature}°C, above {limit}°C: pausing {minutes:g} minutes "
+        "to let it cool down before the next configuration."
+    )
+    sleep(config.eval.cooldown_s)
+    after = hottest_gpu(read_gpus())
+    typer.echo(f"GPU now at {after}°C. Continuing.\n" if after is not None else "Continuing.\n")
 
 
 @app.command()
@@ -201,23 +331,36 @@ def replay(
     run_dir: Annotated[
         Path,
         typer.Argument(
-            help="A run folder, or an eval folder to build a viewer for every task.",
+            help="A run folder, or an eval or comparison folder to build a viewer for every task.",
             exists=True,
             file_okay=False,
         ),
     ],
+    max_width: Annotated[
+        int | None,
+        typer.Option(
+            "--max-width",
+            min=100,
+            help="Scale screenshots down to this many pixels wide, as JPEG, for a smaller "
+            "file to publish.",
+        ),
+    ] = None,
 ) -> None:
     """Build an HTML viewer to step through a recorded run, screenshot by screenshot."""
     try:
-        paths = build_replays(run_dir)
+        paths = build_replays(run_dir, max_width)
     except TraceError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=EXIT_ERROR) from error
 
-    if len(paths) == 1:
+    indexes = [path for path in paths if path.name == INDEX_FILE]
+    if not indexes:
         typer.echo(f"Replay saved to {paths[0]}")
+    elif len(indexes) == 1:
+        typer.echo(f"Built {len(paths) - 1} replays. Open the index: {indexes[0]}")
     else:
-        typer.echo(f"Built {len(paths) - 1} replays. Open the index: {paths[0]}")
+        typer.echo(f"Built {len(paths) - len(indexes)} replays. Open the indexes:")
+        typer.echo("\n".join(f"- {index}" for index in indexes))
 
 
 def replay_hint(folder: Path) -> str:

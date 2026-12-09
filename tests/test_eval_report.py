@@ -8,9 +8,10 @@ import pytest
 
 from web_goal_agent.agent.models import Outcome
 from web_goal_agent.eval.checks import CheckResult
+from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.report import format_report, summarise, write_results
 from web_goal_agent.eval.runner import EvalResult, TaskResult
-from web_goal_agent.providers.base import TokenUsage
+from web_goal_agent.providers.base import ModelMemory, TokenUsage
 
 PASS = CheckResult(check='answer contains "x"', passed=True)
 FAIL = CheckResult(check='answer contains "y"', passed=False, detail="Answer: z")
@@ -107,6 +108,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert lines[0].split() == [
         "Task",
         "Outcome",
+        "Expected",
         "Checks",
         "Steps",
         "Time",
@@ -119,6 +121,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert lines[2].split() == [
         "price",
         "success",
+        "-",
         "1/1",
         "3",
         "20s",
@@ -127,7 +130,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
         "claude-opus-5-5",
     ]
     assert "(fallback x2)" in lines[3]
-    assert lines[5].split()[:3] == ["broken", "error", "-"]
+    assert lines[5].split()[:4] == ["broken", "error", "-", "-"]
     text = "\n".join(lines)
     assert "Success rate: 1/3 completed (33.3%) | Errored: 1 of 4 (not counted in the rate)" in text
     assert "Outcomes: success 1, gave_up 1, false_success 1" in text
@@ -137,11 +140,116 @@ def test_report_table_and_summary(result: EvalResult) -> None:
         "models that answered: claude-opus-5-5, claude-opus-4-8" in text
     )
     assert "Fallback model answered 2 of 12 calls, in tasks: cart" in text
+    assert "Sampling for local models: default temperature, no fixed seed" in text
     assert '- cart: false_success: Success check failed: answer contains "y" (Answer: z)' in text
     assert "- docs: gave_up: Not documented" in text
     assert (
         "Errored (not agent failures; rerun these with --task):\n- broken: server overloaded"
         in text
+    )
+
+
+def test_designed_to_fail_tasks_are_reported_apart(result: EvalResult, tmp_path: Path) -> None:
+    """R7.4: tasks designed to fail don't count against the success rate; the report says
+    whether each one failed the way it was supposed to."""
+    designed = (
+        task_result("fail-captcha", tmp_path, Outcome.BLOCKED, expected=Outcome.BLOCKED),
+        task_result(
+            "fail-circle",
+            tmp_path,
+            Outcome.GAVE_UP,
+            expected=Outcome.STUCK_LOOP,
+            reason="The button goes nowhere",
+        ),
+        task_result("fail-login", tmp_path, None, expected=Outcome.BLOCKED, error="timed out"),
+    )
+    mixed = result.model_copy(update={"results": (*result.results, *designed)})
+    summary = summarise(mixed)
+    assert (summary.successes, summary.regular.completed) == (1, 3)
+    assert summary.designed_to_fail.model_dump() == {
+        "tasks": 3,
+        "completed": 2,
+        "errored": 1,
+        "as_planned": 1,
+        "rate": 0.5,
+    }
+    assert summary.outcome_counts["blocked"] == 1
+
+    text = format_report(mixed)
+    lines = text.splitlines()
+    assert lines[6].split()[:3] == ["fail-captcha", "blocked", "blocked"]
+    assert lines[6].split()[3] == "✓"
+    assert lines[7].split()[:4] == ["fail-circle", "gave_up", "stuck_loop", "✗"]
+    assert lines[8].split()[:3] == ["fail-login", "error", "blocked"]
+    assert "Success rate: 1/3 completed (33.3%) | Errored: 1 of 4 (not counted in the rate)" in text
+    assert (
+        "Designed to fail, failed as designed: 1/2 completed (50.0%) | "
+        "Errored: 1 of 3 (not counted in the rate)" in text
+    )
+    assert (
+        "Designed to fail, but not the way they were meant to:\n"
+        "- fail-circle: expected stuck_loop, got gave_up: The button goes nowhere" in text
+    )
+    assert "- fail-captcha" not in text
+
+
+def test_averages_and_model_speed(result: EvalResult) -> None:
+    """R7.4: mean steps and time per completed task, and how fast the model wrote."""
+    timed = result.model_copy(
+        update={
+            "results": tuple(
+                task.model_copy(update={"model_seconds": 10.0}) for task in result.results
+            )
+        }
+    )
+    summary = summarise(timed)
+    assert summary.mean_steps == 3
+    assert summary.mean_duration_s == 20
+    assert summary.output_tokens_per_s == pytest.approx(1_200 / 40)
+    assert "Per completed task: 3.0 steps, 20s | Model output: 30.0 tokens/s" in format_report(
+        timed
+    )
+
+
+def test_gpu_state_is_reported_when_it_was_read(result: EvalResult) -> None:
+    """R7.4: the GPU's state at the start and end of the run, to explain a slow run."""
+    assert "GPU (" not in format_report(result)
+    start = parse_line("RTX, 61, 1905, 2115, 150.2, 97, 0x0")
+    end = parse_line("RTX, 87, 1410, 2115, 128.4, 98, 0x40")
+    text = format_report(result.model_copy(update={"gpu_start": (start,), "gpu_end": (end,)}))
+    assert (
+        "GPU (RTX): at start 61°C, 1905/2115 MHz, 150 W, 97% busy | "
+        "at end 87°C, 1410/2115 MHz, 128 W, 98% busy, slowing down: thermal (hardware)" in text
+    )
+
+
+FULL = ModelMemory(size_bytes=6_200_000_000, vram_bytes=6_200_000_000)
+PARTLY = ModelMemory(size_bytes=6_200_000_000, vram_bytes=5_300_000_000)
+
+
+def test_model_memory_is_reported_when_it_was_read(result: EvalResult) -> None:
+    """R7.4: how much of a local model was on the GPU; a hosted model has no line."""
+    assert "Model memory" not in format_report(result)
+    on_gpu = [task.model_copy(update={"model_memory": FULL}) for task in result.results[:3]]
+    text = format_report(result.model_copy(update={"results": (*on_gpu, result.results[3])}))
+    assert "Model memory: 100% on the GPU (6.2 GB), read after 3 of 4 tasks" in text
+
+
+def test_model_partly_on_the_cpu_is_flagged(result: EvalResult) -> None:
+    """R7.4: a model that didn't fit on the GPU is called out, since it can change results."""
+    memories = (FULL, PARTLY, PARTLY, None)
+    tasks = tuple(
+        task.model_copy(update={"model_memory": memory})
+        for task, memory in zip(result.results, memories, strict=True)
+    )
+    partly = result.model_copy(update={"results": tasks})
+    summary = summarise(partly)
+    assert summary.least_on_gpu == PARTLY
+    assert summary.tasks_partly_on_cpu == ("cart", "docs")
+    assert (
+        "Model memory: as little as 85% on the GPU (5.3 of 6.2 GB), read after 3 of 4 tasks. "
+        "Partly on the CPU after 2 of them: slower, and results may differ from a run fully "
+        "on the GPU" in format_report(partly)
     )
 
 

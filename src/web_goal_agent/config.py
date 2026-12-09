@@ -3,11 +3,15 @@
 All tunable settings live in one TOML file (SPEC.md N2). Each section maps
 to a Pydantic model, so a typo or a wrong type fails loudly at start-up
 instead of somewhere in the middle of a run.
+
+A small *overlay* file can change a few settings on top of it, e.g. the
+model under test in ``eval --compare`` (R7.5): its tables are merged into
+the main file's, and its values win.
 """
 
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -68,6 +72,19 @@ class EvalConfig(BaseModel):
 
     tasks_dir: Path = Path("evals/tasks")
     sites_dir: Path = Path("sites")
+    # Port the sites are served on; fixed so prompts don't change between runs. 0 = any.
+    port: int = Field(default=0, ge=0, le=65_535)
+    # Sampling for eval runs, so a rerun or a comparison makes the same choices.
+    # None leaves the model's own default. Applied to local models only.
+    temperature: float | None = Field(default=None, ge=0)
+    seed: int | None = None
+    # Unload the local model before each eval (and between the halves of --compare),
+    # so no prompt cached by an earlier run carries over into this one.
+    unload_model: bool = True
+    # eval --compare: before the next configuration, pause cooldown_s if the GPU
+    # is hotter than this, so heat from one run doesn't slow the next. None = never.
+    cooldown_above_c: int | None = None
+    cooldown_s: float = Field(default=600, ge=0)
 
 
 class ModelConfig(BaseModel):
@@ -113,6 +130,9 @@ class OllamaConfig(BaseModel):
     context_tokens: int = Field(default=8_192, gt=0)
     send_screenshot: bool = False
     timeout_s: float = Field(default=300, gt=0)
+    # Sampling; None leaves the model's default. eval sets them from [eval].
+    temperature: float | None = Field(default=None, ge=0)
+    seed: int | None = None
 
 
 class ProvidersConfig(BaseModel):
@@ -139,17 +159,51 @@ class AgentConfig(BaseModel):
     pricing: dict[str, ModelPrice] = {}
 
 
-def load_config(path: Path) -> AgentConfig:
-    """Read and validate the TOML config file at ``path``."""
+def with_eval_sampling(config: AgentConfig) -> AgentConfig:
+    """``config`` with the ``[eval]`` temperature and seed applied to the local model.
+
+    Claude isn't changed: current Claude models don't accept a temperature,
+    and the Anthropic API has no seed.
+    """
+    ollama = config.providers.ollama
+    if ollama is None:
+        return config
+    sampling = {"temperature": config.eval.temperature, "seed": config.eval.seed}
+    providers = config.providers.model_copy(update={"ollama": ollama.model_copy(update=sampling)})
+    return config.model_copy(update={"providers": providers})
+
+
+def load_config(path: Path, overlay: Path | None = None) -> AgentConfig:
+    """Read and validate the TOML config file at ``path``, with ``overlay``'s
+    settings merged on top if one is given."""
+    raw = _read_toml(path)
+    source = str(path)
+    if overlay is not None:
+        raw = merge_tables(raw, _read_toml(overlay))
+        source = f"{path} with {overlay}"
+    try:
+        return AgentConfig.model_validate(raw)
+    except ValidationError as error:
+        raise ConfigError(f"Config file {source} has invalid settings:\n{error}") from error
+
+
+def merge_tables(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """``base`` with ``overlay`` on top: tables are merged key by key, anything
+    else in ``overlay`` replaces the value in ``base``."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_tables(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as file:
-            raw = tomllib.load(file)
+            return tomllib.load(file)
     except FileNotFoundError as error:
         raise ConfigError(f"Config file not found: {path}") from error
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"Config file {path} is not valid TOML: {error}") from error
-
-    try:
-        return AgentConfig.model_validate(raw)
-    except ValidationError as error:
-        raise ConfigError(f"Config file {path} has invalid settings:\n{error}") from error

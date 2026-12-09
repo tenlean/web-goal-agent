@@ -47,10 +47,23 @@ def test_replay_of_an_eval_folder_builds_every_task_and_an_index(tmp_path: Path)
     assert (tmp_path / "cart" / "replay.html").is_file()
 
 
+def test_replay_of_a_comparison_folder_builds_both_evals(tmp_path: Path) -> None:
+    """R6.2/R7.5: a comparison folder gets a viewer per task and an index per configuration."""
+    for label in ("qwen", "llama"):
+        write_trace(tmp_path / label / "price")
+    result = runner.invoke(app, ["replay", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        "Built 2 replays. Open the indexes:\n"
+        f"- {tmp_path / 'llama' / 'index.html'}\n- {tmp_path / 'qwen' / 'index.html'}\n"
+    )
+    assert (tmp_path / "qwen" / "price" / "replay.html").is_file()
+
+
 def test_replay_of_a_folder_without_a_trace_explains(tmp_path: Path) -> None:
     result = runner.invoke(app, ["replay", str(tmp_path)])
     assert result.exit_code == EXIT_ERROR
-    assert "isn't a run or eval folder" in result.output
+    assert "isn't a run, eval or comparison folder" in result.output
 
 
 def test_replay_of_a_missing_folder_is_an_error(tmp_path: Path) -> None:

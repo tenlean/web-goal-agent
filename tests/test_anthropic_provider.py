@@ -264,3 +264,10 @@ def test_successful_chat_goes_through_the_client() -> None:
 
     assert sent["model"] == "claude-opus-5-5"
     assert response.tool_call == ToolCall(name="click", arguments={"element_id": 1})
+
+
+def test_hosted_model_has_nothing_to_unload_or_measure() -> None:
+    """Unloading and GPU memory are for local models; Claude needs neither, and no call is made."""
+    model = AnthropicChatModel(CONFIG, PRICING, client=SimpleNamespace())  # type: ignore[arg-type]
+    model.unload()
+    assert model.memory_use() is None

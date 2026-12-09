@@ -47,5 +47,5 @@ function renderHeader() {
   document.getElementById("site-header").innerHTML =
     '<nav><a href="index.html">Mug Shop home</a> | <a href="cart.html">Cart (' +
     cartCount() +
-    ")</a></nav>";
+    ')</a> | <a href="orders.html">My orders</a></nav>';
 }

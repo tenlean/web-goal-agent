@@ -74,6 +74,16 @@ class _Decision:
 
 
 @dataclass
+class _StepInProgress:
+    """What is known so far about the step being taken, in case the run crashes."""
+
+    number: int
+    started: float
+    observation: Observation
+    response: ChatResponse | None = None
+
+
+@dataclass
 class _RunState:
     """What the loop remembers between steps."""
 
@@ -102,13 +112,15 @@ class Agent:
         self._run_dir = run_dir
         self._on_step = on_step
         self._clock = clock
+        self._in_progress: _StepInProgress | None = None
 
     def run(self, goal: str, start_url: str) -> RunResult:
         """Run until a stop condition and return the outcome with every step.
 
         The run is recorded in ``run.json`` in the run folder as it goes
-        (R6.1). If the run crashes, the trace is marked errored and the
-        error is raised again.
+        (R6.1). If the run crashes, the step it was in is saved with what
+        was known so far, the trace is marked errored, and the error is
+        raised again.
         """
         trace = TraceWriter(
             self._run_dir,
@@ -119,9 +131,13 @@ class Agent:
             config=self._config,
             clock=self._clock,
         )
+        self._in_progress = None
         try:
             result = self._run(goal, start_url, trace)
         except BaseException as error:
+            crashed = self._crashed_step(error)
+            if crashed is not None:
+                trace.add_step(crashed)
             trace.fail(error)
             raise
         trace.finish(result)
@@ -144,6 +160,7 @@ class Agent:
                 return self._result(state, start_url, stop)
 
             step, stop = self._take_step(state, number)
+            self._in_progress = None
             state.steps.append(step)
             trace.add_step(step)
             if self._on_step is not None:
@@ -184,6 +201,8 @@ class Agent:
         self._browser.enforce_allowlist()
         screenshot_path = self._run_dir / f"step-{number:03d}.png"
         observation = observe(self._browser.page, self._config.observation, screenshot_path)
+        progress = _StepInProgress(number, started, observation)
+        self._in_progress = progress
 
         # Check for a wall before the model sees the page, so it never acts on one.
         block = detect_block(self._browser.page)
@@ -202,6 +221,7 @@ class Agent:
             return step, Stop(Outcome.BLOCKED, reason=block.describe())
 
         response = self._model.chat(self._request(state, observation, number))
+        progress.response = response
         decision = self._handle(response, observation, state)
 
         step = Step(
@@ -220,6 +240,37 @@ class Agent:
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
         return step, decision.stop
+
+    def _crashed_step(self, error: BaseException) -> Step | None:
+        """The step the run crashed in, with what it got to: the page it saw, and the
+        model's reply and chosen action if the crash came after them."""
+        progress = self._in_progress
+        if progress is None:
+            return None
+        observation = progress.observation
+        response = progress.response
+        action = None
+        if response is not None and response.tool_call is not None:
+            try:
+                action = parse_action(response.tool_call.name, response.tool_call.arguments)
+            except InvalidActionError:
+                action = None
+        return Step(
+            number=progress.number,
+            url=observation.url,
+            title=observation.title,
+            page_fingerprint=page_fingerprint(observation),
+            snapshot=observation.snapshot,
+            action=action,
+            result=ActionResult.failure(
+                ActionError.CRASHED,
+                f"The run crashed during this step: {type(error).__name__}: {error}",
+            ),
+            reasoning=response.text if response is not None else "",
+            model_call=response.call if response is not None else None,
+            screenshot_path=observation.screenshot_path,
+            duration_ms=round((time.perf_counter() - progress.started) * 1000),
+        )
 
     def _request(self, state: _RunState, observation: Observation, number: int) -> ChatRequest:
         history_size = self._config.agent.history_steps

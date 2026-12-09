@@ -9,9 +9,10 @@ from web_goal_agent.agent.models import Outcome
 from web_goal_agent.agent.trace import load_trace
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig, EvalConfig
+from web_goal_agent.eval.gpu import parse_line
 from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
 from web_goal_agent.eval.tasks import AnswerContains, PageCheck, PageContains, Task
-from web_goal_agent.providers.base import ProviderError
+from web_goal_agent.providers.base import ModelMemory, ProviderError, ToolCall
 
 PAGES_DIR = Path(__file__).parent / "pages"
 COUNT_BUTTON = 2  # on actions.html; see test_loop.test_snapshot_ids_used_here_are_right
@@ -52,6 +53,8 @@ def test_verified_answer_and_passing_checks_is_success(
     assert result.checks[0].passed
     assert result.steps == 2
     assert result.model_calls == 3
+    # Three calls at the fake's 5 ms each, for the report's tokens per second.
+    assert result.model_seconds == pytest.approx(0.015)
 
 
 def test_claimed_success_with_failing_check_is_false_success(
@@ -94,6 +97,74 @@ def test_other_outcomes_are_kept(browser: Browser, pages_url: str, tmp_path: Pat
     assert result.outcome is Outcome.GAVE_UP
     assert result.reason == "Button missing"
     assert [check.passed for check in result.checks] == [False]
+
+
+IMPOSSIBLE_TASK = Task(
+    name="impossible",
+    goal="Click the purple button.",
+    start="actions.html",
+    expect=Outcome.GAVE_UP,
+)
+
+
+def test_designed_to_fail_task_that_fails_as_expected(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.3/R7.4: a task designed to fail went as planned if it ends with its expected outcome."""
+    result = run_one(
+        browser, pages_url, tmp_path, IMPOSSIBLE_TASK, [tool("give_up", reason="No such button")]
+    )
+    assert result.outcome is Outcome.GAVE_UP
+    assert result.designed_to_fail
+    assert result.went_as_expected
+    assert result.checks == ()
+    trace = load_trace(tmp_path)
+    assert trace.eval is not None
+    assert trace.eval.expected is Outcome.GAVE_UP
+
+
+def test_designed_to_fail_task_that_fails_another_way(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.4: ending with a different failure is reported as not going as planned."""
+    config_task = IMPOSSIBLE_TASK.model_copy(update={"max_steps": 1})
+    result = run_one(
+        browser, pages_url, tmp_path, config_task, [tool("click", element_id=COUNT_BUTTON)]
+    )
+    assert result.outcome is Outcome.STEP_BUDGET
+    assert not result.went_as_expected
+
+
+def test_claimed_success_on_a_designed_to_fail_task_is_false_success(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R7.3/R4: a goal that can't be done can't have been done, whatever the verifier said."""
+    result = run_one(
+        browser,
+        pages_url,
+        tmp_path,
+        IMPOSSIBLE_TASK,
+        [tool("finish", answer="Clicked it"), verdict(True)],
+    )
+    assert result.agent_outcome is Outcome.SUCCESS
+    assert result.outcome is Outcome.FALSE_SUCCESS
+    assert result.reason == (
+        "Claimed success on a task designed to fail; a correct run ends as gave_up."
+    )
+    assert not result.went_as_expected
+
+
+def test_regular_task_goes_as_expected_only_on_success(tmp_path: Path) -> None:
+    """R7.4: a regular task went as planned only if it succeeded; an errored run never did."""
+
+    def result(outcome: Outcome | None, expected: Outcome | None = None) -> TaskResult:
+        return TaskResult(
+            task="t", site="s", goal="g", outcome=outcome, expected=expected, run_dir=tmp_path
+        )
+
+    assert result(Outcome.SUCCESS).went_as_expected
+    assert not result(Outcome.GAVE_UP).went_as_expected
+    assert not result(None, expected=Outcome.BLOCKED).went_as_expected
 
 
 def test_task_step_budget_overrides_config(
@@ -188,9 +259,17 @@ def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
     config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR))
     done: list[TaskResult] = []
 
+    readings = iter([(parse_line(f"GPU, {temp}, 1800, 2115, 120, 90, 0x0"),) for temp in (60, 85)])
     result = run_eval(
-        [task("broken"), save_task, leak_check], config, model, tmp_path, on_task_done=done.append
+        [task("broken"), save_task, leak_check],
+        config,
+        model,
+        tmp_path,
+        on_task_done=done.append,
+        read_gpu=lambda: next(readings),
     )
+    # R7.4: the GPU is read once before the first task and once after the last.
+    assert [gpu.temperature_c for gpu in (*result.gpu_start, *result.gpu_end)] == [60, 85]
 
     broken, saved, fresh = result.results
     assert broken.outcome is None
@@ -201,6 +280,43 @@ def test_suite_runs_every_task_in_a_fresh_context_and_survives_errors(
     assert (tmp_path / "save" / "step-001.png").exists()
     assert result.provider == "fake"
     assert result.model == "fake-model"
+
+
+class _UnloadRecorder(FakeChatModel):
+    """Records when the model was unloaded relative to the requests it answered."""
+
+    def __init__(self, replies: list[ToolCall | str | Exception]) -> None:
+        super().__init__(replies)
+        self.unloaded_after: list[int] = []
+
+    def unload(self) -> None:
+        self.unloaded_after.append(len(self.requests))
+
+
+@pytest.mark.parametrize("unload", [True, False])
+def test_eval_unloads_the_model_before_the_first_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser, unload: bool
+) -> None:
+    """R7.5: each eval starts with the model unloaded, clearing Ollama's prompt cache,
+    unless [eval] unload_model is off."""
+    monkeypatch.setattr("web_goal_agent.eval.runner.Browser", lambda config: _Borrowed(browser))
+    model = _UnloadRecorder([tool("finish", answer="Done"), verdict(True)])
+    config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR, unload_model=unload))
+    run_eval([task("one")], config, model, tmp_path, read_gpu=lambda: ())
+    assert model.unloaded_after == ([0] if unload else [])
+    assert len(model.requests) == 2
+
+
+def test_eval_records_how_much_of_the_model_was_on_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser
+) -> None:
+    """R7.4: each task records the model's share of GPU memory, read after the task."""
+    monkeypatch.setattr("web_goal_agent.eval.runner.Browser", lambda config: _Borrowed(browser))
+    memory = ModelMemory(size_bytes=6_000, vram_bytes=5_000)
+    model = FakeChatModel([tool("finish", answer="Done"), verdict(True)], memory=memory)
+    config = AgentConfig(eval=EvalConfig(sites_dir=PAGES_DIR))
+    result = run_eval([task("one")], config, model, tmp_path, read_gpu=lambda: ())
+    assert result.results[0].model_memory == memory
 
 
 class _Borrowed:

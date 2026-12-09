@@ -1,0 +1,9 @@
+# Overlay for `agent eval --compare`: settings merged on top of agent.toml.
+# Llama 3.1 8B has no thinking mode (Ollama refuses `think` for it), so it is off.
+# Pull it first: ollama pull llama3.1:8b
+[model]
+provider = "ollama"
+
+[providers.ollama]
+model = "llama3.1:8b"
+think = false

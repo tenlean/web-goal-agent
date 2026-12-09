@@ -18,6 +18,7 @@
       <span class="outcome-detail" id="outcome-detail"></span>
     </div>
     <div class="eyebrow" id="agent-outcome" hidden></div>
+    <div class="eyebrow" id="expected" hidden></div>
     <dl class="totals" id="totals"></dl>
     <ul class="checks" id="checks" hidden></ul>
     <div class="banner error" id="run-banner" hidden></div>
@@ -132,6 +133,13 @@ function renderHeader() {
     $("agent-outcome").hidden = false;
     setText("agent-outcome", `The agent reported ${run.outcome}; the eval's checks decided ${run.eval.outcome}. ${run.eval.reason}`);
   }
+  if (run.eval && run.eval.expected) {
+    const expected = run.eval.expected;
+    $("expected").hidden = false;
+    setText("expected", run.eval.outcome === expected
+      ? `Designed to fail with ${expected}: it failed as designed ✓`
+      : `Designed to fail with ${expected}, but it ended as ${run.eval.outcome} ✗`);
+  }
 
   const t = run.totals;
   addTotal("Steps", number(t.steps));
@@ -164,9 +172,10 @@ function renderHeader() {
   }
 
   if (run.status === "errored") {
-    // The step in progress when it crashed wasn't recorded.
+    // The step in progress is saved when the agent catches the crash; if not, it's the next one.
+    const crashedAt = crashedInLastStep() ? steps.length : steps.length + 1;
     $("run-banner").hidden = false;
-    setText("run-banner", `The run crashed during step ${steps.length + 1}: ${run.error}`);
+    setText("run-banner", `The run crashed during step ${crashedAt}: ${run.error}`);
   } else if (run.status === "running") {
     $("run-banner").hidden = false;
     setText("run-banner", "The run was still going when this trace was last saved: it was stopped before it could finish.");
@@ -188,8 +197,15 @@ function renderTimeline() {
   });
 }
 
+function crashedInLastStep() {
+  return steps.length > 0 && steps[steps.length - 1].result.error === "crashed";
+}
+
 function failureMessage() {
-  if (run.status === "errored") return `The run crashed after this step: ${run.error}`;
+  if (run.status === "errored") {
+    const when = crashedInLastStep() ? "during" : "after";
+    return `The run crashed ${when} this step: ${run.error}`;
+  }
   if (run.status === "running") return "The trace ends at this step.";
   return `The run ended here: ${run.final_outcome}` + (run.reason ? ` — ${run.reason}` : "");
 }

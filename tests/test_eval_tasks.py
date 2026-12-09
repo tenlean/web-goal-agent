@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from web_goal_agent.agent.models import Outcome
 from web_goal_agent.eval.tasks import (
     AnswerContains,
     AnswerMatches,
@@ -77,6 +78,17 @@ def test_tasks_can_set_budgets_and_allowlist(tmp_path: Path) -> None:
     assert second.allowed_domains is None
 
 
+def test_designed_to_fail_task_names_its_expected_outcome(tmp_path: Path) -> None:
+    """R7.3: a task designed to fail says how it should end, and needs no success checks."""
+    folder = write(
+        tmp_path, "- name: fail-captcha\n  goal: g\n  start: search/index.html\n  expect: blocked\n"
+    )
+    (loaded,) = load_tasks(folder)
+    assert loaded.expect is Outcome.BLOCKED
+    assert loaded.designed_to_fail
+    assert loaded.success == ()
+
+
 def test_files_load_in_name_order(tmp_path: Path) -> None:
     """R7.1: tasks from several files load in a stable order."""
     write(tmp_path, VALID.replace("shop-", "b-"), "b.yaml")
@@ -94,8 +106,11 @@ def test_files_load_in_name_order(tmp_path: Path) -> None:
             "- name: x\n  goal: g\n  start: a.html\n  success:\n    - answer_has: x\n",
             'unknown check type "answer_has"',
         ),
-        ("- name: x\n  goal: g\n  start: a.html\n  success: []\n", "at least 1 item"),
+        ("- name: x\n  goal: g\n  start: a.html\n  success: []\n", "needs success checks"),
         ("- name: x\n  start: a.html\n  success:\n    - answer_contains: x\n", "goal"),
+        ("- name: x\n  goal: g\n  start: a.html\n", "needs success checks"),
+        ("- name: x\n  goal: g\n  start: a.html\n  expect: success\n", "can't be success"),
+        ("- name: x\n  goal: g\n  start: a.html\n  expect: lost\n", "expect"),
         (
             "- name: x\n  goal: g\n  start: http://evil.test/\n"
             "  success:\n    - answer_contains: x\n",

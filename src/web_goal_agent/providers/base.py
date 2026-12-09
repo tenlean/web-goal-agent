@@ -102,6 +102,39 @@ class ChatResponse(BaseModel):
     call: ModelCall
 
 
+class ModelMemory(BaseModel):
+    """How much memory a loaded local model takes, and how much of it is on the GPU.
+
+    A model that doesn't fit in GPU memory runs partly on the CPU: slower,
+    and not guaranteed to give the same results as running fully on the GPU.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    size_bytes: int
+    vram_bytes: int
+
+    @property
+    def gpu_share(self) -> float:
+        """The fraction of the model on the GPU, 0 to 1."""
+        return self.vram_bytes / self.size_bytes if self.size_bytes else 0.0
+
+    @property
+    def fully_on_gpu(self) -> bool:
+        return self.vram_bytes >= self.size_bytes
+
+    def describe(self) -> str:
+        """e.g. ``100% on the GPU (6.2 GB)`` or ``86% on the GPU (5.3 of 6.2 GB)``."""
+        size = _gigabytes(self.size_bytes)
+        if self.fully_on_gpu:
+            return f"100% on the GPU ({size} GB)"
+        return f"{self.gpu_share:.0%} on the GPU ({_gigabytes(self.vram_bytes)} of {size} GB)"
+
+
+def _gigabytes(size_bytes: int) -> str:
+    return f"{size_bytes / 1e9:.1f}"
+
+
 class ChatModel(Protocol):
     """Anything that can answer a ChatRequest. Implemented once per provider."""
 
@@ -126,4 +159,14 @@ class ChatModel(Protocol):
 
     def chat(self, request: ChatRequest) -> ChatResponse:
         """Send one request and return the reply. Raises ProviderError on failure."""
+        ...
+
+    def unload(self) -> None:
+        """Free a local model from memory, and with it any cached prompt, so the next run
+        starts from nothing. Does nothing for a hosted model. Raises ProviderError."""
+        ...
+
+    def memory_use(self) -> ModelMemory | None:
+        """How much of a local model is on the GPU right now; None for a hosted model,
+        a model not loaded, or if it can't be read."""
         ...

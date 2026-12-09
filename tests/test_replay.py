@@ -1,10 +1,12 @@
 """The HTML replay viewer (SPEC.md R6.2)."""
 
+import io
 import re
 import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from playwright.sync_api import Page
 
 from tests.fakes import FakeChatModel, tool, verdict
@@ -29,6 +31,7 @@ from web_goal_agent.replay.viewer import (
     build_replay,
     build_replays,
     failure_step,
+    shrink_to_jpeg,
 )
 
 COUNT_BUTTON = 2  # on actions.html
@@ -216,12 +219,16 @@ def test_crashed_run_can_be_replayed(browser: Browser, pages_url: str, tmp_path:
             tmp_path,
             [tool("click", element_id=COUNT_BUTTON), ProviderError("Ollama timed out")],
         )
-    page = open_replay(browser, build_replay(tmp_path))
+    page = open_replay(browser, build_replay(tmp_path), step=2)
     assert page.locator("#outcome").text_content() == "errored"
     assert page.locator("#run-banner").text_content() == (
         "The run crashed during step 2: ProviderError: Ollama timed out"
     )
-    assert page.locator("#failure-banner").is_visible()
+    # The step it crashed in is saved, so it's the one highlighted.
+    assert page.locator("#timeline button.failure").all_text_contents() == ["2"]
+    assert page.locator("#failure-banner").text_content() == (
+        "The run crashed during this step: ProviderError: Ollama timed out"
+    )
 
 
 def test_run_that_crashed_in_its_first_step_says_so(
@@ -230,11 +237,12 @@ def test_run_that_crashed_in_its_first_step_says_so(
     with pytest.raises(ProviderError):
         record_run(browser, pages_url, tmp_path, [ProviderError("Ollama timed out")])
     page = open_replay(browser, build_replay(tmp_path))
-    assert page.locator("#no-steps").text_content() == (
-        "The run crashed before its first step was recorded."
+    assert page.locator("#run-banner").text_content() == (
+        "The run crashed during step 1: ProviderError: Ollama timed out"
     )
-    assert (page.locator("#run-banner").text_content() or "").startswith(
-        "The run crashed during step 1:"
+    assert page.locator("#timeline button.failure").all_text_contents() == ["1"]
+    assert (page.locator("#failure-banner").text_content() or "").startswith(
+        "The run crashed during this step:"
     )
 
 
@@ -293,9 +301,40 @@ def test_eval_folder_gets_a_viewer_per_run_and_an_index(
     assert page.locator("#outcome").text_content() == "success"
 
 
+def test_designed_to_fail_run_says_whether_it_failed_as_designed(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2/R7.4: the viewer and the index show a designed-to-fail task's expected outcome."""
+    for name, expected in (("fail-a", Outcome.GAVE_UP), ("fail-b", Outcome.STUCK_LOOP)):
+        record_run(browser, pages_url, tmp_path / name, [tool("give_up", reason="Impossible")])
+        add_eval_record(
+            tmp_path / name,
+            EvalRecord(task=name, outcome=Outcome.GAVE_UP, reason="Impossible", expected=expected),
+        )
+    (tmp_path / "results.json").write_text("{}")
+    paths = build_replays(tmp_path)
+
+    browser.new_session()
+    page = browser.page
+    page.goto(paths[0].as_uri())
+    assert page.locator("h1").text_content() == ("1 of 2 designed to fail failed as designed")
+    assert page.locator("tbody td:nth-child(3)").all_text_contents() == [
+        "gave_up ✓",
+        "stuck_loop ✗",
+    ]
+    page.goto(paths[1].as_uri())
+    assert page.locator("#expected").text_content() == (
+        "Designed to fail with gave_up: it failed as designed ✓"
+    )
+    page.goto(paths[2].as_uri())
+    assert page.locator("#expected").text_content() == (
+        "Designed to fail with stuck_loop, but it ended as gave_up ✗"
+    )
+
+
 def test_folder_without_a_trace_is_a_clear_error(tmp_path: Path) -> None:
     (tmp_path / "step-001.png").write_bytes(b"")
-    with pytest.raises(TraceError, match="isn't a run or eval folder"):
+    with pytest.raises(TraceError, match="isn't a run, eval or comparison folder"):
         build_replays(tmp_path)
 
 
@@ -325,3 +364,28 @@ def test_replay_of_a_long_run_stays_quick_to_build(
     started = time.perf_counter()
     build_replay(tmp_path)
     assert time.perf_counter() - started < 2
+
+
+def test_max_width_shrinks_screenshots_to_jpeg(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2: a viewer to publish can have smaller screenshots; the outline still lines up."""
+    record_run(browser, pages_url, tmp_path, THREE_STEPS)
+    full_size = build_replay(tmp_path).stat().st_size
+    path = build_replay(tmp_path, max_width=640)
+    assert path.stat().st_size < full_size / 2
+
+    page = open_replay(browser, path, step=1)
+    image = page.locator("#screenshot")
+    assert (image.get_attribute("src") or "").startswith("data:image/jpeg;base64,")
+    assert page.evaluate("document.getElementById('screenshot').naturalWidth") == 640
+    assert page.locator("#target-box").is_visible()
+
+
+def test_shrinking_never_enlarges(tmp_path: Path) -> None:
+    picture = tmp_path / "small.png"
+    Image.new("RGB", (300, 200), "white").save(picture)
+    with Image.open(io.BytesIO(shrink_to_jpeg(picture, 640))) as result:
+        assert (result.format, result.size) == ("JPEG", (300, 200))
+    with Image.open(io.BytesIO(shrink_to_jpeg(picture, 150))) as result:
+        assert result.size == (150, 100)

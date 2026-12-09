@@ -24,7 +24,9 @@ debugging.
   `run.json.tmp` and is renamed over `run.json`, so a reader (or a crash)
   never sees half a file. When the run ends, `status` becomes `finished`
   with the outcome, or `errored` with the exception if the run crashed;
-  the error is still raised.
+  the error is still raised. The step the run crashed in is saved too,
+  with its page, screenshot and, if the model had answered, its reply,
+  and a `crashed` result.
 - **Settings and model.** The effective config is saved, with command-line
   overrides applied, together with the provider and model that ran. It
   holds no secrets: those only come from environment variables.

@@ -12,6 +12,14 @@ Each file in the tasks folder holds a list of tasks, for example::
 Every check in ``success`` must pass. A check is a one-key mapping whose key
 names its type, so a misspelt type is reported by name instead of as a
 wall of union-validation errors.
+
+A task *designed to fail* (SPEC.md R7.3) names the outcome it should end
+with instead, and needs no success checks::
+
+    - name: fail-captcha-wall
+      goal: Use the advanced search to find books published before 1950.
+      start: search/index.html
+      expect: blocked
 """
 
 import re
@@ -19,7 +27,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from web_goal_agent.agent.models import Outcome
 
 
 class TaskFileError(Exception):
@@ -106,7 +123,9 @@ class Task(BaseModel):
     max_cost_usd: float | None = Field(default=None, gt=0)
     max_tokens: int | None = Field(default=None, gt=0)
     allowed_domains: tuple[str, ...] | None = None
-    success: tuple[SuccessCheck, ...] = Field(min_length=1)
+    success: tuple[SuccessCheck, ...] = ()
+    # For a task designed to fail: the outcome a correct run ends with (R7.3).
+    expect: Outcome | None = None
     # The answer a correct run would give; tests use it to check the checks.
     reference_answer: str | None = None
 
@@ -125,6 +144,18 @@ class Task(BaseModel):
         if not isinstance(raw, list):
             return raw
         return [_parse_check(entry) for entry in raw]
+
+    @model_validator(mode="after")
+    def _checks_or_expected_failure(self) -> "Task":
+        if self.expect is Outcome.SUCCESS:
+            raise ValueError("expect names how a task designed to fail ends; it can't be success")
+        if self.expect is None and not self.success:
+            raise ValueError("a task needs success checks, or `expect` if it's designed to fail")
+        return self
+
+    @property
+    def designed_to_fail(self) -> bool:
+        return self.expect is not None
 
     @property
     def site(self) -> str:

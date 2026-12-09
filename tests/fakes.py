@@ -7,6 +7,7 @@ from web_goal_agent.providers.base import (
     ChatRequest,
     ChatResponse,
     ModelCall,
+    ModelMemory,
     TokenUsage,
     ToolCall,
 )
@@ -43,9 +44,18 @@ class FakeChatModel:
     # Reasoning text sent along with every tool call.
     reasoning: str = ""
     requests: list[ChatRequest] = field(default_factory=list)
+    # What memory_use() reports, and how many times unload() was called.
+    memory: ModelMemory | None = None
+    unloads: int = 0
 
     def check_available(self) -> None:
         pass
+
+    def unload(self) -> None:
+        self.unloads += 1
+
+    def memory_use(self) -> ModelMemory | None:
+        return self.memory
 
     def chat(self, request: ChatRequest) -> ChatResponse:
         self.requests.append(request)

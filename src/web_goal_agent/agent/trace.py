@@ -58,6 +58,8 @@ class EvalRecord(BaseModel):
     outcome: Outcome
     reason: str = ""
     checks: tuple[CheckResult, ...] = ()
+    # For a task designed to fail: the outcome a correct run ends with.
+    expected: Outcome | None = None
 
 
 class RunTrace(BaseModel):

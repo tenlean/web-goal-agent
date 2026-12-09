@@ -1,0 +1,8 @@
+# Overlay for `agent eval --compare`: settings merged on top of agent.toml.
+# Qwen3 8B with thinking on, as in agent.toml. Pull it first: ollama pull qwen3:8b
+[model]
+provider = "ollama"
+
+[providers.ollama]
+model = "qwen3:8b"
+think = true

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.fakes import FakeChatModel, tool, verdict
+from web_goal_agent.actions.models import ActionError, FinishAction
 from web_goal_agent.agent.loop import Agent
 from web_goal_agent.agent.models import Outcome, Step
 from web_goal_agent.agent.trace import (
@@ -131,8 +132,49 @@ def test_crashed_run_is_recorded_as_errored(
     assert trace.status is RunStatus.ERRORED
     assert trace.error == "ProviderError: Ollama timed out"
     assert trace.outcome is None
-    assert len(trace.steps) == 1
+    assert len(trace.steps) == 2
     assert trace.finished_at is not None
+
+
+def test_step_in_progress_at_a_crash_is_saved(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.1: the step a run crashed in keeps the page the model was shown and its screenshot."""
+    model = FakeChatModel(
+        replies=[tool("scroll", direction="down"), ProviderError("Ollama timed out")]
+    )
+    with pytest.raises(ProviderError):
+        run_agent(browser, pages_url, tmp_path, model)
+
+    crashed = load_trace(tmp_path).steps[-1]
+    assert crashed.number == 2
+    assert crashed.action is None
+    assert crashed.model_call is None
+    assert crashed.result.error is ActionError.CRASHED
+    assert crashed.result.message == (
+        "The run crashed during this step: ProviderError: Ollama timed out"
+    )
+    assert crashed.snapshot is not None
+    assert crashed.screenshot_path == Path("step-002.png")
+    assert (tmp_path / "step-002.png").is_file()
+
+
+def test_crash_after_the_model_chose_keeps_its_choice(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.1: a crash in the answer check still records the answer and the reasoning."""
+    model = FakeChatModel(
+        replies=[tool("finish", answer="42"), ProviderError("Ollama timed out")],
+        reasoning="The count is shown.",
+    )
+    with pytest.raises(ProviderError):
+        run_agent(browser, pages_url, tmp_path, model)
+
+    (crashed,) = load_trace(tmp_path).steps
+    assert crashed.action == FinishAction(answer="42")
+    assert crashed.reasoning == "The count is shown."
+    assert crashed.model_call is not None
+    assert crashed.result.error is ActionError.CRASHED
 
 
 def test_run_with_no_steps_is_recorded(browser: Browser, tmp_path: Path) -> None:
