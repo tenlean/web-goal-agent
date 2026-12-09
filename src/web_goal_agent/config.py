@@ -68,6 +68,10 @@ class EvalConfig(BaseModel):
 
     tasks_dir: Path = Path("evals/tasks")
     sites_dir: Path = Path("sites")
+    # Sampling for eval runs, so a rerun or a comparison makes the same choices.
+    # None leaves the model's own default. Applied to local models only.
+    temperature: float | None = Field(default=None, ge=0)
+    seed: int | None = None
 
 
 class ModelConfig(BaseModel):
@@ -113,6 +117,9 @@ class OllamaConfig(BaseModel):
     context_tokens: int = Field(default=8_192, gt=0)
     send_screenshot: bool = False
     timeout_s: float = Field(default=300, gt=0)
+    # Sampling; None leaves the model's default. eval sets them from [eval].
+    temperature: float | None = Field(default=None, ge=0)
+    seed: int | None = None
 
 
 class ProvidersConfig(BaseModel):
@@ -137,6 +144,20 @@ class AgentConfig(BaseModel):
     model: ModelConfig = ModelConfig()
     providers: ProvidersConfig = ProvidersConfig()
     pricing: dict[str, ModelPrice] = {}
+
+
+def with_eval_sampling(config: AgentConfig) -> AgentConfig:
+    """``config`` with the ``[eval]`` temperature and seed applied to the local model.
+
+    Claude isn't changed: current Claude models don't accept a temperature,
+    and the Anthropic API has no seed.
+    """
+    ollama = config.providers.ollama
+    if ollama is None:
+        return config
+    sampling = {"temperature": config.eval.temperature, "seed": config.eval.seed}
+    providers = config.providers.model_copy(update={"ollama": ollama.model_copy(update=sampling)})
+    return config.model_copy(update={"providers": providers})
 
 
 def load_config(path: Path) -> AgentConfig:

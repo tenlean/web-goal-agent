@@ -28,6 +28,10 @@ allowed_domains = []
 [eval]
 tasks_dir = "evals/tasks"   # YAML task files (R7.1)
 sites_dir = "sites"         # static test sites, served locally during eval (N5)
+# Sampling for eval runs, applied to the local model so reruns and comparisons are
+# repeatable. Remove a line to keep the model's default. `run` uses [providers.ollama].
+temperature = 0.0
+seed = 42
 
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides
@@ -38,6 +42,8 @@ think = true                 # let the model reason before choosing (slower, bet
 context_tokens = 8192        # room for a full snapshot, tools, history and thinking; fits an 8 GB GPU
 send_screenshot = false      # most small local models can't read images (R9.3)
 timeout_s = 300
+# temperature = 0.7          # sampling for `run`; unset = the model's default
+# seed = 42
 
 [providers.anthropic]
 model = "claude-opus-5-5"    # --model overrides

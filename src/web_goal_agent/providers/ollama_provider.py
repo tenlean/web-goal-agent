@@ -74,7 +74,7 @@ class OllamaChatModel:
                 messages=build_messages(request, self._config),
                 tools=build_tools(request),
                 think=self._config.think,
-                options={"num_ctx": self._config.context_tokens},
+                options=build_options(self._config),
             )
         except httpx.TimeoutException as error:
             raise ProviderError(
@@ -90,6 +90,16 @@ class OllamaChatModel:
 
 def ollama_host() -> str:
     return os.environ.get("OLLAMA_HOST") or DEFAULT_HOST
+
+
+def build_options(config: OllamaConfig) -> dict[str, Any]:
+    """Model options: the context size, plus temperature and seed when they're set."""
+    options: dict[str, Any] = {"num_ctx": config.context_tokens}
+    if config.temperature is not None:
+        options["temperature"] = config.temperature
+    if config.seed is not None:
+        options["seed"] = config.seed
+    return options
 
 
 def build_messages(request: ChatRequest, config: OllamaConfig) -> list[dict[str, Any]]:

@@ -104,6 +104,7 @@ def format_report(result: EvalResult) -> str:
         f"Configured model: {result.provider} / {result.model}; models that answered: "
         f"{', '.join(summary.served_models) or 'none'}"
     )
+    lines.append(_sampling_line(result))
     if summary.fallback_calls:
         lines.append(
             f"Fallback model answered {summary.fallback_calls} of {summary.model_calls} calls, "
@@ -133,6 +134,16 @@ def _success_line(summary: EvalSummary) -> str:
     if summary.errored:
         return line + f" | Errored: {summary.errored} of {summary.tasks} (not counted in the rate)"
     return line + " | Errored: 0"
+
+
+def _sampling_line(result: EvalResult) -> str:
+    temperature = (
+        "default temperature"
+        if result.temperature is None
+        else f"temperature {result.temperature:g}"
+    )
+    seed = "no fixed seed" if result.seed is None else f"seed {result.seed}"
+    return f"Sampling for local models: {temperature}, {seed}"
 
 
 def write_results(result: EvalResult) -> Path:

@@ -95,6 +95,28 @@ def test_eval_prints_progress_report_and_saves_results(
     assert f"Replay it: uv run agent replay {saved[0].parent.relative_to(project)}" in result.output
 
 
+def test_eval_uses_the_eval_sampling_settings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R7.5: eval gives the local model the [eval] temperature and seed."""
+    config_file = project / "agent.toml"
+    config_file.write_text(
+        config_file.read_text().replace("[eval]\n", "[eval]\ntemperature = 0.0\nseed = 7\n")
+    )
+    used: list[Any] = []
+
+    def create(config: Any, **kwargs: Any) -> FakeChatModel:
+        used.append(config.providers.ollama)
+        return FakeChatModel([])
+
+    monkeypatch.setattr("web_goal_agent.cli.create_chat_model", create)
+    monkeypatch.setattr("web_goal_agent.cli.run_eval", fake_eval({"price": Outcome.SUCCESS}))
+    result = runner.invoke(app, ["eval", "--task", "price"])
+
+    assert result.exit_code == 0, result.output
+    assert (used[0].temperature, used[0].seed) == (0.0, 7)
+
+
 def test_eval_exit_code_flags_unsuccessful_tasks(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

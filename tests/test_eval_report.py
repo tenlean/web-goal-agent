@@ -137,6 +137,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
         "models that answered: claude-opus-5-5, claude-opus-4-8" in text
     )
     assert "Fallback model answered 2 of 12 calls, in tasks: cart" in text
+    assert "Sampling for local models: default temperature, no fixed seed" in text
     assert '- cart: false_success: Success check failed: answer contains "y" (Answer: z)' in text
     assert "- docs: gave_up: Not documented" in text
     assert (

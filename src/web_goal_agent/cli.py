@@ -11,7 +11,7 @@ from web_goal_agent.agent.loop import Agent, new_run_dir
 from web_goal_agent.agent.models import Outcome, RunResult, Step
 from web_goal_agent.agent.trace import TRACE_FILE, TraceError
 from web_goal_agent.browser import Browser, BrowserError
-from web_goal_agent.config import AgentConfig, ConfigError, load_config
+from web_goal_agent.config import AgentConfig, ConfigError, load_config, with_eval_sampling
 from web_goal_agent.eval.report import format_report, write_results
 from web_goal_agent.eval.runner import TaskResult, run_eval
 from web_goal_agent.eval.tasks import TaskFileError, load_tasks, select_tasks
@@ -161,8 +161,8 @@ def eval_command(
 ) -> None:
     """Run the eval tasks on the local test sites and report the success rate."""
     try:
-        config = apply_overrides(
-            load_config(config_path), headed=headed, max_chars=None, max_steps=None
+        config = with_eval_sampling(
+            apply_overrides(load_config(config_path), headed=headed, max_chars=None, max_steps=None)
         )
         tasks = select_tasks(load_tasks(config.eval.tasks_dir), task)
         chat_model = create_chat_model(config, provider=provider, model=model)

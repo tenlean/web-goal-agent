@@ -16,6 +16,9 @@ API details that shape this code (see docs/decisions/004):
   re-run server-side on Anthropic's default fallback model. The reply then
   comes from a different model, which we record (``served_model``,
   ``fallback_used``) and price separately.
+- No sampling settings are sent: current Claude models reject
+  ``temperature``, and the API has no seed, so the eval's temperature and
+  seed apply to local models only.
 """
 
 import base64

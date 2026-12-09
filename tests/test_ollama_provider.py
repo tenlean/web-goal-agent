@@ -19,6 +19,7 @@ from web_goal_agent.providers.base import (
 from web_goal_agent.providers.ollama_provider import (
     OllamaChatModel,
     build_messages,
+    build_options,
     build_tools,
     parse_chat_response,
 )
@@ -160,3 +161,12 @@ def test_chat_sends_think_and_context_settings() -> None:
     assert sent["think"] is True
     assert sent["options"] == {"num_ctx": 8_192}
     assert response.tool_call == ToolCall(name="back", arguments={})
+
+
+def test_temperature_and_seed_are_sent_when_set() -> None:
+    """R7.5: a fixed temperature and seed make the model's choices repeatable."""
+    assert build_options(CONFIG.model_copy(update={"temperature": 0.0, "seed": 42})) == {
+        "num_ctx": 8_192,
+        "temperature": 0.0,
+        "seed": 42,
+    }

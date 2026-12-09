@@ -73,6 +73,9 @@ class EvalResult(BaseModel):
     started_at: datetime
     provider: str
     model: str
+    # The [eval] sampling settings; they apply to local models only.
+    temperature: float | None = None
+    seed: int | None = None
     eval_dir: Path
     results: tuple[TaskResult, ...]
 
@@ -101,6 +104,8 @@ def run_eval(
         started_at=started_at,
         provider=model.provider,
         model=model.model,
+        temperature=config.eval.temperature,
+        seed=config.eval.seed,
         eval_dir=eval_dir,
         results=tuple(results),
     )
