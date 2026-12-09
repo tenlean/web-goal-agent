@@ -45,7 +45,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def fake_eval(outcomes: dict[str, Outcome]) -> Any:
+def fake_eval(outcomes: dict[str, Outcome], expected: dict[str, Outcome] | None = None) -> Any:
     def run_eval(
         tasks: list[Any], config: Any, model: Any, eval_dir: Path, **callbacks: Any
     ) -> EvalResult:
@@ -56,6 +56,7 @@ def fake_eval(outcomes: dict[str, Outcome]) -> Any:
                 site=task.site,
                 goal=task.goal,
                 outcome=outcomes[task.name],
+                expected=(expected or {}).get(task.name),
                 steps=2,
                 duration_s=5,
                 run_dir=eval_dir / task.name,
@@ -125,6 +126,22 @@ def test_eval_exit_code_flags_unsuccessful_tasks(
     result = runner.invoke(app, ["eval"])
     assert result.exit_code == EXIT_NOT_SUCCESSFUL
     assert "Success rate: 1/2 completed (50.0%) | Errored: 0" in result.output
+
+
+def test_eval_exit_code_is_zero_when_tasks_fail_as_designed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R7.4/R8: a task designed to fail that fails the expected way isn't a problem."""
+    monkeypatch.setattr("web_goal_agent.cli.create_chat_model", lambda *a, **k: FakeChatModel([]))
+    monkeypatch.setattr(
+        "web_goal_agent.cli.run_eval",
+        fake_eval(
+            {"price": Outcome.SUCCESS, "cart": Outcome.BLOCKED}, expected={"cart": Outcome.BLOCKED}
+        ),
+    )
+    result = runner.invoke(app, ["eval"])
+    assert result.exit_code == 0, result.output
+    assert "Designed to fail, failed as designed: 1/1 completed (100.0%)" in result.output
 
 
 def test_eval_task_option_runs_one_task(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -107,6 +107,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert lines[0].split() == [
         "Task",
         "Outcome",
+        "Expected",
         "Checks",
         "Steps",
         "Time",
@@ -119,6 +120,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert lines[2].split() == [
         "price",
         "success",
+        "-",
         "1/1",
         "3",
         "20s",
@@ -127,7 +129,7 @@ def test_report_table_and_summary(result: EvalResult) -> None:
         "claude-opus-5-5",
     ]
     assert "(fallback x2)" in lines[3]
-    assert lines[5].split()[:3] == ["broken", "error", "-"]
+    assert lines[5].split()[:4] == ["broken", "error", "-", "-"]
     text = "\n".join(lines)
     assert "Success rate: 1/3 completed (33.3%) | Errored: 1 of 4 (not counted in the rate)" in text
     assert "Outcomes: success 1, gave_up 1, false_success 1" in text
@@ -143,6 +145,68 @@ def test_report_table_and_summary(result: EvalResult) -> None:
     assert (
         "Errored (not agent failures; rerun these with --task):\n- broken: server overloaded"
         in text
+    )
+
+
+def test_designed_to_fail_tasks_are_reported_apart(result: EvalResult, tmp_path: Path) -> None:
+    """R7.4: tasks designed to fail don't count against the success rate; the report says
+    whether each one failed the way it was supposed to."""
+    designed = (
+        task_result("fail-captcha", tmp_path, Outcome.BLOCKED, expected=Outcome.BLOCKED),
+        task_result(
+            "fail-circle",
+            tmp_path,
+            Outcome.GAVE_UP,
+            expected=Outcome.STUCK_LOOP,
+            reason="The button goes nowhere",
+        ),
+        task_result("fail-login", tmp_path, None, expected=Outcome.BLOCKED, error="timed out"),
+    )
+    mixed = result.model_copy(update={"results": (*result.results, *designed)})
+    summary = summarise(mixed)
+    assert (summary.successes, summary.regular.completed) == (1, 3)
+    assert summary.designed_to_fail.model_dump() == {
+        "tasks": 3,
+        "completed": 2,
+        "errored": 1,
+        "as_planned": 1,
+        "rate": 0.5,
+    }
+    assert summary.outcome_counts["blocked"] == 1
+
+    text = format_report(mixed)
+    lines = text.splitlines()
+    assert lines[6].split()[:3] == ["fail-captcha", "blocked", "blocked"]
+    assert lines[6].split()[3] == "✓"
+    assert lines[7].split()[:4] == ["fail-circle", "gave_up", "stuck_loop", "✗"]
+    assert lines[8].split()[:3] == ["fail-login", "error", "blocked"]
+    assert "Success rate: 1/3 completed (33.3%) | Errored: 1 of 4 (not counted in the rate)" in text
+    assert (
+        "Designed to fail, failed as designed: 1/2 completed (50.0%) | "
+        "Errored: 1 of 3 (not counted in the rate)" in text
+    )
+    assert (
+        "Designed to fail, but not the way they were meant to:\n"
+        "- fail-circle: expected stuck_loop, got gave_up: The button goes nowhere" in text
+    )
+    assert "- fail-captcha" not in text
+
+
+def test_averages_and_model_speed(result: EvalResult) -> None:
+    """R7.4: mean steps and time per completed task, and how fast the model wrote."""
+    timed = result.model_copy(
+        update={
+            "results": tuple(
+                task.model_copy(update={"model_seconds": 10.0}) for task in result.results
+            )
+        }
+    )
+    summary = summarise(timed)
+    assert summary.mean_steps == 3
+    assert summary.mean_duration_s == 20
+    assert summary.output_tokens_per_s == pytest.approx(1_200 / 40)
+    assert "Per completed task: 3.0 steps, 20s | Model output: 30.0 tokens/s" in format_report(
+        timed
     )
 
 

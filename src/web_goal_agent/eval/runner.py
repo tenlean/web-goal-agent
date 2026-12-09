@@ -62,6 +62,7 @@ class TaskResult(BaseModel):
     tokens: TokenUsage = TokenUsage()
     cost_usd: float | None = 0.0
     model_calls: int = 0
+    model_seconds: float = 0.0
     fallback_calls: int = 0
     served_models: tuple[str, ...] = ()
     run_dir: Path
@@ -170,6 +171,7 @@ def run_task(
         tokens=run.total_tokens,
         cost_usd=run.total_cost_usd,
         model_calls=sum(len(step.model_calls) for step in run.steps),
+        model_seconds=run.totals.model_seconds,
         fallback_calls=run.fallback_calls,
         served_models=run.served_models,
         run_dir=run_dir,

@@ -52,6 +52,8 @@ def test_verified_answer_and_passing_checks_is_success(
     assert result.checks[0].passed
     assert result.steps == 2
     assert result.model_calls == 3
+    # Three calls at the fake's 5 ms each, for the report's tokens per second.
+    assert result.model_seconds == pytest.approx(0.015)
 
 
 def test_claimed_success_with_failing_check_is_false_success(

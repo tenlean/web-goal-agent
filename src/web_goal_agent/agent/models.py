@@ -86,6 +86,8 @@ class RunTotals(BaseModel):
     fallback_calls: int
     # Every model that actually answered a call, in first-use order.
     served_models: tuple[str, ...]
+    # Time spent waiting for model replies, the bulk of a run on a local model.
+    model_seconds: float = 0.0
 
     @classmethod
     def from_steps(cls, steps: Sequence[Step]) -> "RunTotals":
@@ -98,6 +100,7 @@ class RunTotals(BaseModel):
             cost_usd=None if any(cost is None for cost in costs) else sum(c for c in costs if c),
             fallback_calls=sum(call.fallback_used for call in calls),
             served_models=tuple(dict.fromkeys(call.served_model for call in calls)),
+            model_seconds=sum(call.latency_ms for call in calls) / 1000,
         )
 
 

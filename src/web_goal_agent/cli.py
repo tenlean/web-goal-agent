@@ -192,7 +192,8 @@ def eval_command(
     typer.echo(format_report(result))
     typer.echo(f"\nResults saved to {write_results(result)}")
     typer.echo(replay_hint(eval_dir))
-    if not all(task_result.succeeded for task_result in result.results):
+    # Exit 0 only if every task went as planned: succeeded, or failed the way it was designed to.
+    if not all(task_result.went_as_expected for task_result in result.results):
         raise typer.Exit(code=EXIT_NOT_SUCCESSFUL)
 
 
