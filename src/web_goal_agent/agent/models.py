@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from web_goal_agent.actions.models import Action, ActionResult
+from web_goal_agent.observation.models import Snapshot
 from web_goal_agent.providers.base import ModelCall, TokenUsage
 
 
@@ -48,6 +49,8 @@ class Step(BaseModel):
     title: str
     # Short hash of the URL and full snapshot; equal fingerprints mean the same page state.
     page_fingerprint: str = ""
+    # The page text the model was shown, so a trace can explain its choice (R6.1).
+    snapshot: Snapshot | None = None
     action: Action | None
     result: ActionResult
     reasoning: str = ""

@@ -245,6 +245,17 @@ def test_each_step_has_a_screenshot(browser: Browser, pages_url: str, tmp_path: 
     assert all(path is not None and path.exists() for path in paths)
 
 
+def test_each_step_keeps_the_snapshot_the_model_saw(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.1: the step record holds the page text the model chose its action from."""
+    result, model = run_agent(browser, pages_url, tmp_path, [tool("give_up", reason="x")])
+    snapshot = result.steps[0].snapshot
+    assert snapshot is not None
+    assert f'[{COUNT_BUTTON}] button "Count"' in snapshot.text
+    assert snapshot.text in model.requests[0].user_text
+
+
 def test_every_step_records_its_model_call(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:
@@ -338,6 +349,7 @@ def test_blocked_start_page_stops_before_asking_the_model(
     assert step.model_call is None
     assert step.result.error is ActionError.BLOCKED
     assert step.screenshot_path is not None and step.screenshot_path.exists()
+    assert step.snapshot is not None and "verify you are human" in step.snapshot.text
 
 
 def test_reaching_a_login_wall_mid_run_ends_as_blocked(
