@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from web_goal_agent.actions.execute import execute_action
 from web_goal_agent.actions.models import SelectAction
@@ -47,6 +48,21 @@ def test_screenshot_is_saved(browser: Browser, pages_url: str, tmp_path: Path) -
 
     assert observation.screenshot_path == screenshot_path
     assert screenshot_path.read_bytes().startswith(PNG_SIGNATURE)
+
+
+def test_failed_screenshot_does_not_stop_the_observation(
+    browser: Browser, pages_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1.3: a screenshot that times out leaves the step without one; the page is still read."""
+    browser.goto(f"{pages_url}/elements.html")
+
+    def timed_out(**kwargs: object) -> bytes:
+        raise PlaywrightTimeoutError("Page.screenshot: Timeout 15000ms exceeded.")
+
+    monkeypatch.setattr(browser.page, "screenshot", timed_out)
+    observation = observe(browser.page, ObservationConfig(), tmp_path / "step-001.png")
+    assert observation.screenshot_path is None
+    assert "[1]" in observation.snapshot.text
 
 
 def test_observe_waits_out_a_navigation_started_by_an_action(

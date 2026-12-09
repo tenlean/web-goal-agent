@@ -30,11 +30,12 @@ def observe(
 
     If ``screenshot_path`` is given, a screenshot of the visible part of
     the page is saved there too (parent folders are created as needed).
+    The screenshot is only for the trace, so if taking it fails (e.g. it
+    times out), the observation has none and the run carries on.
     """
     nodes = _read_nodes_once_settled(page)
     if screenshot_path is not None:
-        screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=screenshot_path)
+        screenshot_path = _save_screenshot(page, screenshot_path)
     return Observation(
         url=page.url,
         title=page.title(),
@@ -42,6 +43,15 @@ def observe(
         snapshot=render_snapshot(nodes, config.max_chars),
         screenshot_path=screenshot_path,
     )
+
+
+def _save_screenshot(page: Page, path: Path) -> Path | None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        page.screenshot(path=path)
+    except PlaywrightError:
+        return None
+    return path
 
 
 def _read_nodes_once_settled(page: Page) -> list[PageNode]:
