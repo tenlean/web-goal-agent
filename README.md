@@ -3,7 +3,8 @@
 A browser agent that takes a goal in plain English and works through web pages until it's done — and when it can't finish, stops with a clear, specific reason.
 
 > **Status:** complete. All seven milestones in [SPEC.md](SPEC.md) are done. See
-> [Results](#results-qwen38b-vs-llama318b) and [example replays](#example-replays-of-each-failure).
+> [Results](#results-qwen38b-vs-llama318b) and [example replays](#example-replays-of-each-failure),
+> or browse every replay on the [project site](https://tenlean.github.io/web-goal-agent/).
 
 ## What it does
 
