@@ -120,6 +120,17 @@ ALL_ACTION_TYPES: tuple[type[_Action], ...] = (
 )
 
 
+class ElementBox(BaseModel):
+    """Where an element was in the viewport, in CSS pixels (for the replay, R6.2)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    x: float
+    y: float
+    width: float
+    height: float
+
+
 class ActionError(StrEnum):
     """Why an action didn't work (SPEC.md R2.3)."""
 

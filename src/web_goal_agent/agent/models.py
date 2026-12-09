@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from web_goal_agent.actions.models import Action, ActionResult
+from web_goal_agent.actions.models import Action, ActionResult, ElementBox
 from web_goal_agent.observation.models import Snapshot
 from web_goal_agent.providers.base import ModelCall, TokenUsage
 
@@ -59,6 +59,8 @@ class Step(BaseModel):
     model_call: ModelCall | None = None
     verification: Verification | None = None
     screenshot_path: Path | None = None
+    # Where the element the action targeted was in the screenshot, if it had one.
+    target_box: ElementBox | None = None
     duration_ms: int = 0
 
     @property

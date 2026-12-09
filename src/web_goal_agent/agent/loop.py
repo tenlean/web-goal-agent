@@ -26,16 +26,17 @@ The run stops when the model finishes or gives up, or the step budget runs out.
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from web_goal_agent.actions.execute import execute_action
+from web_goal_agent.actions.execute import element_box, execute_action
 from web_goal_agent.actions.models import (
     Action,
     ActionError,
     ActionResult,
     BrowserAction,
+    ElementBox,
     ExtractAction,
     FinishAction,
     GiveUpAction,
@@ -69,6 +70,7 @@ class _Decision:
     result: ActionResult
     stop: Stop | None = None
     verification: Verification | None = None
+    target_box: ElementBox | None = None
 
 
 @dataclass
@@ -214,6 +216,7 @@ class Agent:
             model_call=response.call,
             verification=decision.verification,
             screenshot_path=screenshot_path,
+            target_box=decision.target_box,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
         return step, decision.stop
@@ -255,6 +258,12 @@ class Agent:
         if invalid is not None:
             return _Decision(action, invalid)
 
+        # Measured before anything runs, so a replay can outline it on the screenshot.
+        box = element_box(self._browser.page, action)
+        return replace(self._carry_out(action, observation, state), target_box=box)
+
+    def _carry_out(self, action: Action, observation: Observation, state: _RunState) -> _Decision:
+        """Check a valid action against the allowlist and policy, then run it."""
         if isinstance(action, NavigateAction) and not state.allowlist.allows(action.url):
             # Refused before the browser does anything, and the run ends (R5.1).
             reason = (

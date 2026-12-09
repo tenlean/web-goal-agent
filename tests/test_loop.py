@@ -256,6 +256,28 @@ def test_each_step_keeps_the_snapshot_the_model_saw(
     assert snapshot.text in model.requests[0].user_text
 
 
+def test_element_actions_record_where_the_element_was(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2: a click, type or select records the element's box, measured before it runs,
+    so the replay can outline it on the step's screenshot. Other actions have none."""
+    result, _ = run_agent(
+        browser,
+        pages_url,
+        tmp_path,
+        [tool("click", element_id=COUNT_BUTTON), tool("scroll", direction="down")],
+        max_steps=2,
+    )
+    rect = browser.page.evaluate(
+        "() => { const r = document.querySelector('[data-agent-id=\"2\"]')"
+        ".getBoundingClientRect(); return [r.x, r.y + window.scrollY, r.width, r.height]; }"
+    )  # in page coordinates: step 2 scrolled since; nothing was scrolled at step 1
+    box = result.steps[0].target_box
+    assert box is not None
+    assert [box.x, box.y, box.width, box.height] == pytest.approx(rect)
+    assert result.steps[1].target_box is None
+
+
 def test_every_step_records_its_model_call(
     browser: Browser, pages_url: str, tmp_path: Path
 ) -> None:
@@ -506,6 +528,8 @@ def test_typing_a_password_ends_as_policy_violation(
     assert result.reason == 'Refused to type into a password field: [3] textbox "New password".'
     assert result.steps[0].result.error is ActionError.FORBIDDEN
     assert browser.page.input_value("input[type=password]") == ""
+    # The replay can still show which field it tried.
+    assert result.steps[0].target_box is not None
 
 
 def test_confirming_a_purchase_ends_as_policy_violation(

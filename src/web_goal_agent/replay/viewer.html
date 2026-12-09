@@ -215,6 +215,7 @@ function show(index) {
     $("screenshot").src = step.screenshot;
     $("screenshot").alt = `Screenshot at step ${step.number}`;
   }
+  drawTargetBox(step);
   setText("url", step.url);
   setText("title", step.title || "(no title)");
 
@@ -236,6 +237,26 @@ function show(index) {
     snapshot += `\n[... ${step.snapshot.omitted_lines} more lines not shown to the model]`;
   }
   setText("snapshot", snapshot);
+}
+
+// Outline the element the step acted on. Its box is in CSS pixels of the
+// viewport, which is what the screenshot shows; parts outside are cut off.
+function drawTargetBox(step) {
+  const box = step.target_box;
+  const width = run.config.browser.viewport_width;
+  const height = run.config.browser.viewport_height;
+  const left = box ? Math.max(box.x, 0) : 0;
+  const top = box ? Math.max(box.y, 0) : 0;
+  const right = box ? Math.min(box.x + box.width, width) : 0;
+  const bottom = box ? Math.min(box.y + box.height, height) : 0;
+  const visible = Boolean(step.screenshot) && right > left && bottom > top;
+  const outline = $("target-box");
+  outline.hidden = !visible;
+  if (!visible) return;
+  outline.style.left = `${(left / width) * 100}%`;
+  outline.style.top = `${(top / height) * 100}%`;
+  outline.style.width = `${((right - left) / width) * 100}%`;
+  outline.style.height = `${((bottom - top) / height) * 100}%`;
 }
 
 function stepFromHash() {

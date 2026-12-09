@@ -9,9 +9,16 @@ from playwright.sync_api import Page
 
 from tests.fakes import FakeChatModel, tool, verdict
 from tests.test_outcomes import SCENARIOS, run_scenario
+from web_goal_agent.actions.models import ElementBox
 from web_goal_agent.agent.loop import Agent
 from web_goal_agent.agent.models import Outcome
-from web_goal_agent.agent.trace import EvalRecord, TraceError, add_eval_record, load_trace
+from web_goal_agent.agent.trace import (
+    EvalRecord,
+    TraceError,
+    add_eval_record,
+    load_trace,
+    save_trace,
+)
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig
 from web_goal_agent.eval.checks import CheckResult
@@ -95,6 +102,41 @@ def test_viewer_steps_through_the_run(browser: Browser, pages_url: str, tmp_path
 
     page.locator("#timeline button", has_text="1").click()
     assert page.locator("#position").text_content() == "Step 1 of 3"
+
+
+def test_acted_on_element_is_outlined_on_the_screenshot(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2: the element a step clicked is outlined where it was in the screenshot."""
+    record_run(browser, pages_url, tmp_path, THREE_STEPS)
+    trace = load_trace(tmp_path)
+    box = trace.steps[0].target_box
+    assert box is not None
+    page = open_replay(browser, build_replay(tmp_path))
+
+    outline = page.locator("#target-box")
+    assert outline.is_visible()
+    width = trace.config.browser.viewport_width
+    frame = page.locator("#shot-frame").bounding_box()
+    drawn = outline.bounding_box()
+    assert frame is not None and drawn is not None
+    assert drawn["x"] - frame["x"] == pytest.approx(box.x / width * frame["width"], abs=1.5)
+
+    page.keyboard.press("End")  # give_up has no element
+    assert not outline.is_visible()
+
+
+def test_element_outside_the_screenshot_is_not_outlined(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    record_run(browser, pages_url, tmp_path, THREE_STEPS)
+    trace = load_trace(tmp_path)
+    below = ElementBox(x=10, y=trace.config.browser.viewport_height + 50, width=40, height=20)
+    first = trace.steps[0].model_copy(update={"target_box": below})
+    save_trace(trace.model_copy(update={"steps": (first, *trace.steps[1:])}), tmp_path)
+
+    page = open_replay(browser, build_replay(tmp_path))
+    assert not page.locator("#target-box").is_visible()
 
 
 def test_link_to_a_step_opens_that_step(browser: Browser, pages_url: str, tmp_path: Path) -> None:

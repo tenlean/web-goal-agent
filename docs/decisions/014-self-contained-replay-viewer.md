@@ -25,6 +25,15 @@ is hostile by design (the prompt-injection pages, 012).
   the last step. A crashed run is highlighted at the last step it
   finished. Steps whose action failed or was refused are marked too, in a
   different colour.
+- **The element acted on is outlined.** Before a click, type or select
+  runs, the loop records where its element is in the viewport
+  (`target_box`, from Playwright's `bounding_box`). It is measured after
+  validation but before the policy check, so a refused action, such as
+  typing into a password field, still shows which field it was. The
+  viewer draws a ring at that spot on the screenshot. Both are in CSS
+  pixels of the same viewport, so no scaling is needed beyond
+  percentages. Anything outside the screenshot is cut off, and an
+  element entirely outside isn't outlined.
 - **Eval folders.** `replay` on an eval folder builds a viewer for every
   task, plus an `index.html` listing each task, its outcome and a link.
 - **Built on request.** Viewers are not written automatically after every
@@ -58,5 +67,9 @@ is hostile by design (the prompt-injection pages, 012).
 - A viewer is a little larger than its screenshots: base64 adds a third.
   A typical 10-step run is about 1 MB.
 - The viewer needs JavaScript. Without it, only the empty layout shows.
+- The outline assumes the screenshot is the viewport at a device scale
+  factor of 1, which is how the browser is launched. A page that moves
+  between the screenshot and the measurement (an animation, a late
+  banner) would put the ring slightly off.
 - Changing the trace format (013) can mean changing the script. The
   viewer reads the same field names that `run.json` holds.

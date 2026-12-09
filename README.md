@@ -167,6 +167,7 @@ uv run agent replay runs/20261209-150000-eval    # a viewer per task, plus index
 `replay` writes `replay.html`, a single file with the screenshots inlined that opens offline
 and can be shared. Step through with the buttons, the arrow keys or the timeline. The step the
 run ended on is highlighted in red with the reason, and steps whose action failed are amber.
+The element each step clicked, typed into or selected is outlined on its screenshot.
 `replay.html#step-4` opens on step 4. Page text is shown as text and never run, so a hostile
 page can't script the viewer.
 
