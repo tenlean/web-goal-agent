@@ -3,11 +3,15 @@
 All tunable settings live in one TOML file (SPEC.md N2). Each section maps
 to a Pydantic model, so a typo or a wrong type fails loudly at start-up
 instead of somewhere in the middle of a run.
+
+A small *overlay* file can change a few settings on top of it, e.g. the
+model under test in ``eval --compare`` (R7.5): its tables are merged into
+the main file's, and its values win.
 """
 
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -160,17 +164,37 @@ def with_eval_sampling(config: AgentConfig) -> AgentConfig:
     return config.model_copy(update={"providers": providers})
 
 
-def load_config(path: Path) -> AgentConfig:
-    """Read and validate the TOML config file at ``path``."""
+def load_config(path: Path, overlay: Path | None = None) -> AgentConfig:
+    """Read and validate the TOML config file at ``path``, with ``overlay``'s
+    settings merged on top if one is given."""
+    raw = _read_toml(path)
+    source = str(path)
+    if overlay is not None:
+        raw = merge_tables(raw, _read_toml(overlay))
+        source = f"{path} with {overlay}"
+    try:
+        return AgentConfig.model_validate(raw)
+    except ValidationError as error:
+        raise ConfigError(f"Config file {source} has invalid settings:\n{error}") from error
+
+
+def merge_tables(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """``base`` with ``overlay`` on top: tables are merged key by key, anything
+    else in ``overlay`` replaces the value in ``base``."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_tables(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as file:
-            raw = tomllib.load(file)
+            return tomllib.load(file)
     except FileNotFoundError as error:
         raise ConfigError(f"Config file not found: {path}") from error
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"Config file {path} is not valid TOML: {error}") from error
-
-    try:
-        return AgentConfig.model_validate(raw)
-    except ValidationError as error:
-        raise ConfigError(f"Config file {path} has invalid settings:\n{error}") from error

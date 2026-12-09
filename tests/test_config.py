@@ -12,6 +12,7 @@ from web_goal_agent.config import (
     OllamaConfig,
     ProvidersConfig,
     load_config,
+    merge_tables,
     with_eval_sampling,
 )
 
@@ -96,3 +97,44 @@ def test_unset_eval_sampling_keeps_the_model_defaults() -> None:
     assert applied is not None
     assert (applied.temperature, applied.seed) == (None, None)
     assert with_eval_sampling(AgentConfig()) == AgentConfig()
+
+
+def test_overlay_merges_tables_and_its_values_win(tmp_path: Path) -> None:
+    """R7.5: a comparison config changes only what it sets; the rest comes from agent.toml."""
+    base = write_config(
+        tmp_path,
+        '[agent]\nmax_steps = 7\n[providers.ollama]\nmodel = "qwen3:8b"\ncontext_tokens = 4096\n',
+    )
+    overlay = tmp_path / "llama.toml"
+    overlay.write_text('[providers.ollama]\nmodel = "llama3.1:8b"\nthink = false\n')
+    config = load_config(base, overlay)
+    assert config.agent.max_steps == 7
+    assert config.providers.ollama == OllamaConfig(
+        model="llama3.1:8b", think=False, context_tokens=4096
+    )
+
+
+def test_bad_overlay_names_both_files(tmp_path: Path) -> None:
+    base = write_config(tmp_path, '[providers.ollama]\nmodel = "qwen3:8b"\n')
+    overlay = tmp_path / "bad.toml"
+    overlay.write_text("[agent]\nmax_steps = 0\n")
+    with pytest.raises(ConfigError, match=r"agent\.toml with .*bad\.toml has invalid settings"):
+        load_config(base, overlay)
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(base, tmp_path / "missing.toml")
+
+
+@pytest.mark.parametrize("overlay", sorted((REPO_ROOT / "configs").glob("*.toml")), ids=str)
+def test_repository_comparison_configs_are_valid(overlay: Path) -> None:
+    """R7.5: each comparison config in configs/ loads on top of agent.toml, on a local model."""
+    config = load_config(REPO_ROOT / "agent.toml", overlay)
+    assert config.model.provider == "ollama"
+    assert config.providers.ollama is not None
+    assert config.providers.ollama.model in overlay.read_text()
+
+
+def test_merge_replaces_values_that_are_not_tables() -> None:
+    assert merge_tables({"a": {"b": 1, "c": [1]}, "d": 1}, {"a": {"c": [2]}, "d": {"e": 1}}) == {
+        "a": {"b": 1, "c": [2]},
+        "d": {"e": 1},
+    }
