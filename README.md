@@ -157,7 +157,8 @@ time, and for every step:
 - the answer check, if there was one;
 - tokens and timing.
 
-A run that crashes keeps every step it finished and is marked `errored`.
+A run that crashes keeps every step it took, including the one it crashed in, and is marked
+`errored`.
 
 ```bash
 uv run agent replay runs/20261209-142501-what-is-the-price-of-the-blue-mug

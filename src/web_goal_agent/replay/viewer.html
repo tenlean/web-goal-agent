@@ -164,9 +164,10 @@ function renderHeader() {
   }
 
   if (run.status === "errored") {
-    // The step in progress when it crashed wasn't recorded.
+    // The step in progress is saved when the agent catches the crash; if not, it's the next one.
+    const crashedAt = crashedInLastStep() ? steps.length : steps.length + 1;
     $("run-banner").hidden = false;
-    setText("run-banner", `The run crashed during step ${steps.length + 1}: ${run.error}`);
+    setText("run-banner", `The run crashed during step ${crashedAt}: ${run.error}`);
   } else if (run.status === "running") {
     $("run-banner").hidden = false;
     setText("run-banner", "The run was still going when this trace was last saved: it was stopped before it could finish.");
@@ -188,8 +189,15 @@ function renderTimeline() {
   });
 }
 
+function crashedInLastStep() {
+  return steps.length > 0 && steps[steps.length - 1].result.error === "crashed";
+}
+
 function failureMessage() {
-  if (run.status === "errored") return `The run crashed after this step: ${run.error}`;
+  if (run.status === "errored") {
+    const when = crashedInLastStep() ? "during" : "after";
+    return `The run crashed ${when} this step: ${run.error}`;
+  }
   if (run.status === "running") return "The trace ends at this step.";
   return `The run ended here: ${run.final_outcome}` + (run.reason ? ` — ${run.reason}` : "");
 }

@@ -67,7 +67,8 @@ def failure_step(trace: RunTrace) -> int | None:
 
     Every stop reason (a budget, a loop, a wall, a forbidden action, a
     failed check) is decided at or just after the last step taken. A
-    crashed run is highlighted at the last step it finished.
+    crashed run is highlighted at the step it crashed in (or the last one it
+    finished, if it crashed between steps).
     """
     if not trace.steps:
         return None

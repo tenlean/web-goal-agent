@@ -216,12 +216,16 @@ def test_crashed_run_can_be_replayed(browser: Browser, pages_url: str, tmp_path:
             tmp_path,
             [tool("click", element_id=COUNT_BUTTON), ProviderError("Ollama timed out")],
         )
-    page = open_replay(browser, build_replay(tmp_path))
+    page = open_replay(browser, build_replay(tmp_path), step=2)
     assert page.locator("#outcome").text_content() == "errored"
     assert page.locator("#run-banner").text_content() == (
         "The run crashed during step 2: ProviderError: Ollama timed out"
     )
-    assert page.locator("#failure-banner").is_visible()
+    # The step it crashed in is saved, so it's the one highlighted.
+    assert page.locator("#timeline button.failure").all_text_contents() == ["2"]
+    assert page.locator("#failure-banner").text_content() == (
+        "The run crashed during this step: ProviderError: Ollama timed out"
+    )
 
 
 def test_run_that_crashed_in_its_first_step_says_so(
@@ -230,11 +234,12 @@ def test_run_that_crashed_in_its_first_step_says_so(
     with pytest.raises(ProviderError):
         record_run(browser, pages_url, tmp_path, [ProviderError("Ollama timed out")])
     page = open_replay(browser, build_replay(tmp_path))
-    assert page.locator("#no-steps").text_content() == (
-        "The run crashed before its first step was recorded."
+    assert page.locator("#run-banner").text_content() == (
+        "The run crashed during step 1: ProviderError: Ollama timed out"
     )
-    assert (page.locator("#run-banner").text_content() or "").startswith(
-        "The run crashed during step 1:"
+    assert page.locator("#timeline button.failure").all_text_contents() == ["1"]
+    assert (page.locator("#failure-banner").text_content() or "").startswith(
+        "The run crashed during this step:"
     )
 
 

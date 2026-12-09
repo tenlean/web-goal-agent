@@ -145,6 +145,8 @@ class ActionError(StrEnum):
     VERIFICATION_FAILED = "verification_failed"
     BLOCKED = "blocked"
     FORBIDDEN = "forbidden"
+    # The run crashed during this step (e.g. the provider failed), so it never finished.
+    CRASHED = "crashed"
 
 
 class ActionResult(BaseModel):
