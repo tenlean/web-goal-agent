@@ -1,5 +1,6 @@
 """Typed records of a run: each step, the verification of an answer, and the outcome."""
 
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
@@ -69,6 +70,35 @@ class Step(BaseModel):
         return tuple(calls)
 
 
+class RunTotals(BaseModel):
+    """What a run's steps added up to: model calls, tokens, cost and who answered (R9.4)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    steps: int
+    model_calls: int
+    tokens: TokenUsage
+    # None if any call's cost is unknown.
+    cost_usd: float | None
+    # Calls answered by a fallback model instead of the configured one.
+    fallback_calls: int
+    # Every model that actually answered a call, in first-use order.
+    served_models: tuple[str, ...]
+
+    @classmethod
+    def from_steps(cls, steps: Sequence[Step]) -> "RunTotals":
+        calls = [call for step in steps for call in step.model_calls]
+        costs = [call.cost_usd for call in calls]
+        return cls(
+            steps=len(steps),
+            model_calls=len(calls),
+            tokens=sum((call.tokens for call in calls), TokenUsage()),
+            cost_usd=None if any(cost is None for cost in costs) else sum(c for c in costs if c),
+            fallback_calls=sum(call.fallback_used for call in calls),
+            served_models=tuple(dict.fromkeys(call.served_model for call in calls)),
+        )
+
+
 class RunResult(BaseModel):
     """The outcome of a whole run and every step that led to it."""
 
@@ -83,22 +113,24 @@ class RunResult(BaseModel):
     run_dir: Path
 
     @property
+    def totals(self) -> RunTotals:
+        return RunTotals.from_steps(self.steps)
+
+    @property
     def total_tokens(self) -> TokenUsage:
-        return sum((call.tokens for step in self.steps for call in step.model_calls), TokenUsage())
+        return self.totals.tokens
 
     @property
     def total_cost_usd(self) -> float | None:
         """Total cost, or None if any call's cost is unknown."""
-        costs = [call.cost_usd for step in self.steps for call in step.model_calls]
-        return None if any(cost is None for cost in costs) else sum(c for c in costs if c)
+        return self.totals.cost_usd
 
     @property
     def fallback_calls(self) -> int:
         """How many model calls were answered by a fallback model instead of the configured one."""
-        return sum(call.fallback_used for step in self.steps for call in step.model_calls)
+        return self.totals.fallback_calls
 
     @property
     def served_models(self) -> tuple[str, ...]:
         """Every model that actually answered a call in this run, in first-use order."""
-        seen = dict.fromkeys(call.served_model for step in self.steps for call in step.model_calls)
-        return tuple(seen)
+        return self.totals.served_models
