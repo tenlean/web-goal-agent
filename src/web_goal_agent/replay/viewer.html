@@ -18,6 +18,7 @@
       <span class="outcome-detail" id="outcome-detail"></span>
     </div>
     <div class="eyebrow" id="agent-outcome" hidden></div>
+    <div class="eyebrow" id="expected" hidden></div>
     <dl class="totals" id="totals"></dl>
     <ul class="checks" id="checks" hidden></ul>
     <div class="banner error" id="run-banner" hidden></div>
@@ -131,6 +132,13 @@ function renderHeader() {
   if (run.eval && run.eval.outcome !== run.outcome) {
     $("agent-outcome").hidden = false;
     setText("agent-outcome", `The agent reported ${run.outcome}; the eval's checks decided ${run.eval.outcome}. ${run.eval.reason}`);
+  }
+  if (run.eval && run.eval.expected) {
+    const expected = run.eval.expected;
+    $("expected").hidden = false;
+    setText("expected", run.eval.outcome === expected
+      ? `Designed to fail with ${expected}: it failed as designed ✓`
+      : `Designed to fail with ${expected}, but it ended as ${run.eval.outcome} ✗`);
   }
 
   const t = run.totals;

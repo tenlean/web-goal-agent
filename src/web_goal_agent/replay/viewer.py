@@ -90,8 +90,16 @@ def render_replay(trace: RunTrace, run_dir: Path) -> str:
 def render_index(folder: Path, traces: list[tuple[Path, RunTrace]]) -> str:
     """A page listing every run in an eval folder with its outcome and a link."""
     rows = "\n".join(_index_row(folder, run_dir, trace) for run_dir, trace in traces)
-    succeeded = sum(trace.final_outcome is Outcome.SUCCESS for _, trace in traces)
-    summary = f"{succeeded} of {len(traces)} runs succeeded"
+    regular = [trace for _, trace in traces if trace.eval is None or trace.eval.expected is None]
+    designed = [trace for _, trace in traces if trace.eval and trace.eval.expected]
+    parts = []
+    if regular or not designed:
+        succeeded = sum(trace.final_outcome is Outcome.SUCCESS for trace in regular)
+        parts.append(f"{succeeded} of {len(regular)} runs succeeded")
+    if designed:
+        as_designed = sum(_failed_as_designed(trace) for trace in designed)
+        parts.append(f"{as_designed} of {len(designed)} designed to fail failed as designed")
+    summary = "; ".join(parts)
     page = _fill(_template("index.html"), "<!-- TITLE -->", escape(folder.name))
     page = _fill(page, "<!-- SUMMARY -->", escape(summary))
     return _fill(page, "<!-- ROWS -->", rows)
@@ -118,11 +126,19 @@ def _index_row(folder: Path, run_dir: Path, trace: RunTrace) -> str:
     tone = "success" if outcome is Outcome.SUCCESS else "error" if outcome is None else "failure"
     name = trace.eval.task if trace.eval is not None else run_dir.name
     link = (run_dir / REPLAY_FILE).relative_to(folder).as_posix()
+    expected = "-"
+    if trace.eval is not None and trace.eval.expected is not None:
+        expected = f"{trace.eval.expected} {'✓' if _failed_as_designed(trace) else '✗'}"
     return (
         f'<tr><td><a href="{escape(link)}">{escape(name)}</a></td>'
         f'<td><span class="badge {tone}">{escape(label)}</span></td>'
+        f"<td>{escape(expected)}</td>"
         f"<td>{len(trace.steps)}</td><td>{escape(trace.goal)}</td></tr>"
     )
+
+
+def _failed_as_designed(trace: RunTrace) -> bool:
+    return trace.eval is not None and trace.eval.outcome is trace.eval.expected
 
 
 def _script_json(data: dict[str, Any]) -> str:

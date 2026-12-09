@@ -298,6 +298,37 @@ def test_eval_folder_gets_a_viewer_per_run_and_an_index(
     assert page.locator("#outcome").text_content() == "success"
 
 
+def test_designed_to_fail_run_says_whether_it_failed_as_designed(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2/R7.4: the viewer and the index show a designed-to-fail task's expected outcome."""
+    for name, expected in (("fail-a", Outcome.GAVE_UP), ("fail-b", Outcome.STUCK_LOOP)):
+        record_run(browser, pages_url, tmp_path / name, [tool("give_up", reason="Impossible")])
+        add_eval_record(
+            tmp_path / name,
+            EvalRecord(task=name, outcome=Outcome.GAVE_UP, reason="Impossible", expected=expected),
+        )
+    (tmp_path / "results.json").write_text("{}")
+    paths = build_replays(tmp_path)
+
+    browser.new_session()
+    page = browser.page
+    page.goto(paths[0].as_uri())
+    assert page.locator("h1").text_content() == ("1 of 2 designed to fail failed as designed")
+    assert page.locator("tbody td:nth-child(3)").all_text_contents() == [
+        "gave_up ✓",
+        "stuck_loop ✗",
+    ]
+    page.goto(paths[1].as_uri())
+    assert page.locator("#expected").text_content() == (
+        "Designed to fail with gave_up: it failed as designed ✓"
+    )
+    page.goto(paths[2].as_uri())
+    assert page.locator("#expected").text_content() == (
+        "Designed to fail with stuck_loop, but it ended as gave_up ✗"
+    )
+
+
 def test_folder_without_a_trace_is_a_clear_error(tmp_path: Path) -> None:
     (tmp_path / "step-001.png").write_bytes(b"")
     with pytest.raises(TraceError, match="isn't a run or eval folder"):
