@@ -6,6 +6,7 @@ import pytest
 
 from tests.fakes import FakeChatModel, tool, verdict
 from web_goal_agent.agent.models import Outcome
+from web_goal_agent.agent.trace import load_trace
 from web_goal_agent.browser import Browser
 from web_goal_agent.config import AgentConfig, EvalConfig
 from web_goal_agent.eval.runner import TaskResult, run_eval, run_task, task_config
@@ -70,6 +71,19 @@ def test_claimed_success_with_failing_check_is_false_success(
         result.reason
         == 'Success check failed: final page contains "Clicks: 1" (Missing: "Clicks: 1")'
     )
+
+
+def test_eval_verdict_is_added_to_the_run_trace(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.1/R7.4: the trace shows both the agent's claim and the eval's verdict."""
+    run_one(browser, pages_url, tmp_path, CLICK_TASK, [tool("finish", answer="x"), verdict(True)])
+    trace = load_trace(tmp_path)
+    assert trace.outcome is Outcome.SUCCESS
+    assert trace.eval is not None
+    assert trace.eval.task == "click-once"
+    assert trace.eval.outcome is Outcome.FALSE_SUCCESS
+    assert [check.passed for check in trace.eval.checks] == [False]
 
 
 def test_other_outcomes_are_kept(browser: Browser, pages_url: str, tmp_path: Path) -> None:

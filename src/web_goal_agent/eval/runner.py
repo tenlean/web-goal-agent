@@ -5,6 +5,9 @@ fresh browser context (no cookies or storage from earlier tasks), runs the
 agent, and evaluates the task's success checks on what the agent left
 behind.
 
+The eval's verdict (the checks and the final outcome) is added to the
+run's trace, ``run.json``, so a replay shows it next to the steps.
+
 The final outcome follows SPEC.md R4: a run counts as ``success`` only if
 the agent finished with a verified answer *and* every success check passed.
 If the agent claimed success but a check failed, it's ``false_success``.
@@ -25,6 +28,7 @@ from pydantic import BaseModel, ConfigDict
 
 from web_goal_agent.agent.loop import Agent
 from web_goal_agent.agent.models import Outcome, RunResult, Step
+from web_goal_agent.agent.trace import EvalRecord, add_eval_record
 from web_goal_agent.browser import Browser, BrowserError
 from web_goal_agent.config import AgentConfig
 from web_goal_agent.eval.checks import CheckResult, run_checks
@@ -118,13 +122,15 @@ def run_task(
         agent = Agent(browser, model, settings, run_dir, on_step=on_step)
         run = agent.run(task.goal, f"{base_url}/{task.start}")
         checks = tuple(run_checks(task.success, run.answer, browser, base_url, run.steps))
+        outcome, reason = final_outcome(run, checks)
+        record = EvalRecord(task=task.name, outcome=outcome, reason=reason, checks=checks)
+        add_eval_record(run_dir, record)
     except (ProviderError, BrowserError) as error:
         return _error_result(task, str(error), started, run_dir)
     # One task hitting a bug must not end the suite; the error type is kept so it stands out.
     except Exception as error:
         return _error_result(task, f"Unexpected {type(error).__name__}: {error}", started, run_dir)
 
-    outcome, reason = final_outcome(run, checks)
     return TaskResult(
         task=task.name,
         site=task.site,
