@@ -9,7 +9,7 @@ A browser agent that takes a goal in plain English and works through web pages u
 - **Browse step by step**: observe the page, choose one action, check the result, repeat
 - **Stop cleanly** with a typed outcome: success, gave up, stuck in a loop, out of budget, blocked by a CAPTCHA or login, policy violation, or false success
 - **Stay safe**: domain allowlist, no payments or credentials, page text treated as data rather than instructions
-- **Run for free** on a local model, or with Claude, and compare the two on the same tasks
+- **Run for free** on local models, compared side by side on the same tasks; Claude is supported too
 - **Record everything**: every step's screenshot, action and result, with an HTML replay viewer
 - **Prove it** with an evaluation suite on local test sites, including tasks designed to make it fail
 
