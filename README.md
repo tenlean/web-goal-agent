@@ -117,7 +117,19 @@ GPU (NVIDIA GeForce RTX 2070 SUPER): at start 49°C, 1185/2115 MHz, 29 W, 6% bus
 
 So that reruns repeat, eval runs use a fixed temperature and seed (`[eval] temperature = 0.6`,
 `seed = 42`) and serve the sites on a fixed port (`[eval] port = 8765`), since the page URL is
-part of every prompt. Full results are saved as `runs/<timestamp>-eval/results.json`, with
+part of every prompt. A seed alone isn't enough with Ollama, for two more reasons:
+
+- **Ollama caches earlier prompts** while a model stays loaded, so a rerun can start from a
+  different state. Each eval unloads the model first (`[eval] unload_model = true`). This
+  stops the model for every program using that Ollama server, so turn it off if something
+  else shares the server.
+- **A model that doesn't fit in GPU memory runs partly on the CPU**, which is slower and can
+  give different results. After each task the eval records how much of the model was on the
+  GPU (Ollama's `size_vram` against `size` from `/api/ps`; Ollama reports bytes, not how many
+  layers), and the report flags any task where part of it wasn't:
+  `Model memory: 100% on the GPU (6.2 GB), read after 25 of 25 tasks`.
+
+Full results are saved as `runs/<timestamp>-eval/results.json`, with
 each task's trace and screenshots in its own folder beside it.
 
 ### Compare two configurations
@@ -130,8 +142,10 @@ Each file in [`configs/`](configs/) is a small overlay merged onto `agent.toml`,
 runs differ only in what the files set (here the model, and thinking, which Llama 3.1 doesn't
 have). The suite runs under each in turn, then the two are shown side by side: success rate,
 designed-to-fail rate, the outcome breakdown, steps, time, and every task's outcome, with the
-tasks that ended differently marked. If the GPU is above 85°C when the first half ends, the
-second waits 10 minutes, so it isn't slowed by heat the first one left. Results go to
+tasks that ended differently marked. An "On the GPU" row shows how much of each model was in
+GPU memory. Between the halves the first model is unloaded, so the second gets the whole GPU,
+and if the GPU is above 85°C the second half waits 10 minutes, so it isn't slowed by heat the
+first one left. Results go to
 `runs/<timestamp>-compare/`, with `comparison.json` and one eval folder per configuration.
 
 ### How a run ends
@@ -263,6 +277,9 @@ Notes on the numbers:
 - One run per model, so these are single samples, not averages. A rerun with the same seed is
   largely but not exactly the same: two of three tasks rerun repeated token for token, and every
   rerun ended the same way.
+- This run came before the eval unloaded models and recorded their share of GPU memory, so it
+  has no "On the GPU" row, and the models weren't unloaded first. A model left loaded by
+  something else, or one partly on the CPU, may explain some of the drift between reruns.
 - "Model output" in the report is output tokens per second of waiting for the model,
   including reading the prompt. It understates a model that writes short replies, like
   llama3.1 here, so it's a measure of time spent, not of generation speed.

@@ -34,6 +34,20 @@ Three things make such a comparison misleading if left alone:
   keeps the model's defaults. The settings are saved in each trace and
   printed in the report. Claude gets neither: current Claude models
   reject `temperature`, and the API has no seed.
+- **The model is unloaded before each eval**, and the first model
+  again between the halves of `--compare` (`[eval] unload_model`, on by
+  default). Ollama keeps a cache of earlier prompts while a model is
+  loaded, and a seed doesn't control what it reuses, so a rerun could
+  start from a different state. Unloading (a request with
+  `keep_alive=0`, as `ollama stop` does) is only sent if the model is
+  loaded, so it never loads one just to unload it. Between the halves it
+  also gives the second model the whole GPU.
+- **How much of the model is on the GPU is recorded** after each task,
+  from Ollama's `/api/ps`: `size_vram` against `size`. A model that
+  doesn't fit runs partly on the CPU, which is slower and can give
+  different results. Ollama reports bytes, not how many layers are
+  offloaded, so the share is in bytes. The report flags tasks where any
+  of the model was on the CPU, and `--compare` shows each side's share.
 - **The GPU is recorded.** `eval` reads `nvidia-smi` before the first
   task and after the last: temperature, clock against its maximum,
   power, utilisation and active slowdown reasons. The report shows them
@@ -66,6 +80,14 @@ Three things make such a comparison misleading if left alone:
   takes the better part of an hour. The seed makes a single run largely
   repeatable; the cost is that it shows one sample of each model's
   behaviour, not its average.
+- **Restarting Ollama between runs** clears everything, but needs
+  control of the server, and stops every other program's models too.
+  Ollama's API has no call that only clears the cache; unloading the
+  one model is the narrowest way to do it.
+- **Forcing every layer onto the GPU** (Ollama's `num_gpu` option)
+  instead of recording the share. A model that doesn't fit would then
+  fail to load or run out of memory, rather than run slowly. Recording
+  the share keeps the run going and makes a mismatch visible.
 - **Interleaving the two models task by task**, so heat affects both
   alike. Ollama would then swap two 5 GB models on an 8 GB GPU for every
   task, which costs more time than the cool-down.
@@ -83,6 +105,14 @@ Three things make such a comparison misleading if left alone:
   bit-identical results.
 - So a rerun is largely, not exactly, repeatable, and only on the same
   machine and Ollama version.
+- Unloading stops the model for every client of the Ollama server, so
+  an eval must not run while another project is using the same model.
+  `unload_model = false` turns it off for a shared server.
+- The prompt cache still carries over from one task to the next within
+  an eval. Tasks always run in the same order, so a rerun meets the same
+  cache at every task.
+- The published comparison was run before unloading and the GPU share
+  were added, so it records neither.
 - A comparison of 25 tasks on two 8B models takes about half an hour on
   an RTX 2070 Super, most of it qwen3 thinking, so it is a deliberate
   run, not part of CI. CI covers
