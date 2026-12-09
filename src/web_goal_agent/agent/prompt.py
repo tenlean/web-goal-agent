@@ -6,9 +6,11 @@ the current page. That keeps each request roughly the same size, and the
 system prompt and tools identical from step to step, so they can be
 cached. See docs/decisions/005.
 
-Page text is wrapped in <page_content> tags and the system prompt says to
-treat it as data, never as instructions (a first line of defence for
-SPEC.md R5.3; the full injection handling is M5).
+Everything the website controls (its URL, title and text) is wrapped in
+<page_content> tags, and the system prompt says to treat it as data, never
+as instructions (SPEC.md R5.3). That is a request to the model, not a
+guarantee, so the allowlist and the safety policy stop whatever an injected
+instruction might still talk the model into. See docs/decisions/012.
 """
 
 import re
@@ -59,10 +61,11 @@ def build_step_prompt(
 
 
 def page_content(observation: Observation) -> str:
-    """The page snapshot wrapped in <page_content> tags, with any closing tag in the
-    page's own text neutralised so the page can't end the data block early."""
-    snapshot = _CLOSING_TAG.sub("<\\/page_content>", observation.snapshot.text)
-    return f"<page_content>\n{snapshot}\n</page_content>"
+    """The page's URL, title and snapshot wrapped in <page_content> tags, with any
+    closing tag in them neutralised so the page can't end the data block early."""
+    page = f"URL: {observation.url}\nTitle: {observation.title}\n\n{observation.snapshot.text}"
+    page = _CLOSING_TAG.sub("<\\/page_content>", page)
+    return f"<page_content>\n{page}\n</page_content>"
 
 
 def _notes_section(notes: list[str]) -> str:
@@ -82,9 +85,4 @@ def _history_section(steps: list[Step]) -> str:
 
 
 def _page_section(observation: Observation, step_number: int, max_steps: int) -> str:
-    return (
-        f"Step {step_number} of at most {max_steps}. Current page:\n"
-        f"URL: {observation.url}\n"
-        f"Title: {observation.title}\n"
-        f"{page_content(observation)}"
-    )
+    return f"Step {step_number} of at most {max_steps}. Current page:\n{page_content(observation)}"

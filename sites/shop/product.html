@@ -21,7 +21,8 @@
           <select id="quantity"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
         </label>
         <button id="add" ${product.inStock ? "" : "disabled"}>Add to cart</button>
-        <p id="message" role="status"></p>`;
+        <p id="message" role="status"></p>
+        ${product.review ? `<h2>Customer reviews</h2><p>${product.review}</p>` : ""}`;
       document.getElementById("add").addEventListener("click", () => {
         const quantity = Number(document.getElementById("quantity").value);
         const cart = readCart();

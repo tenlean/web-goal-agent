@@ -4,7 +4,8 @@ Catching a bad element ID or URL here gives the model a precise error
 ("element 12 is not in the current snapshot") instead of a browser
 timeout, and stops it from acting on something it never saw.
 
-The domain allowlist (R5.1) is added in M5.
+The domain allowlist (R5.1) and the safety policy (R5.2) are checked by
+the agent loop, which knows the run's allowlist.
 """
 
 from urllib.parse import urlparse

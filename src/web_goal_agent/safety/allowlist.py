@@ -5,8 +5,9 @@ A domain allows itself and its subdomains: "example.com" allows
 Ports are ignored. An empty configured list means "only the start URL's
 host", so a run can't wander off the site it was pointed at.
 
-M4 applies this to `navigate` actions. M5 extends it to clicks and
-redirects that leave the allowed domains.
+The agent checks `navigate` actions against it before they run, and the
+browser applies it to every page load (clicks, scripts, forms, redirects);
+see ``Browser.guard_navigation``.
 """
 
 from urllib.parse import urlparse

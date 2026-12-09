@@ -4,20 +4,37 @@ The rest of the agent talks to this class instead of to Playwright
 directly, so browser start-up, shutdown and error handling live in one
 place. It uses Playwright's synchronous API: the agent does one thing at a
 time, so async would add complexity without any benefit.
+
+It also enforces where pages may load from (SPEC.md R5.1), in two layers:
+
+1. A request filter on the browser context cancels every page load to a
+   URL the guard rejects, before the request is sent: links, scripts
+   setting ``location``, form posts, meta refreshes and popups.
+2. Playwright's filter doesn't see the later hops of a server redirect,
+   so ``enforce_allowlist`` checks where the page actually landed and goes
+   back if it's outside. That redirect has already reached the outside
+   host once, but the agent never sees or acts on the page.
 """
 
+from collections.abc import Callable
 from contextlib import suppress
 from types import TracebackType
 from typing import Self
+from urllib.parse import urlparse
 
 from playwright.sync_api import Browser as PlaywrightBrowser
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Frame, Page, Playwright, sync_playwright
+from playwright.sync_api import Frame, Page, Playwright, Request, Route, sync_playwright
 
 from web_goal_agent.config import BrowserConfig
 
 # How long to wait for Chromium's own error page after a failed load.
 ERROR_PAGE_WAIT_MS = 2_000
+# Only web page loads are checked; Chromium's own rules cover other schemes.
+GUARDED_SCHEMES = frozenset({"http", "https"})
+BLANK_PAGE = "about:blank"
+
+UrlGuard = Callable[[str], bool]
 
 
 class BrowserError(Exception):
@@ -38,6 +55,8 @@ class Browser:
         self._playwright: Playwright | None = None
         self._browser: PlaywrightBrowser | None = None
         self._page: Page | None = None
+        self._guard: UrlGuard | None = None
+        self._refused: list[str] = []
 
     def __enter__(self) -> Self:
         self.start()
@@ -75,6 +94,8 @@ class Browser:
             raise BrowserError("The browser is not running; use it inside a `with` block.")
         if self._page is not None:
             self._page.context.close()
+        self._guard = None
+        self._refused = []
         context = self._browser.new_context(
             viewport={
                 "width": self._config.viewport_width,
@@ -82,7 +103,48 @@ class Browser:
             }
         )
         context.set_default_timeout(self._config.timeout_ms)
+        context.route("**/*", self._filter_request)
         self._page = context.new_page()
+
+    def guard_navigation(self, allows: UrlGuard) -> None:
+        """Refuse page loads to any http(s) URL that ``allows`` rejects, until the
+        guard is replaced or the session ends (SPEC.md R5.1)."""
+        self._guard = allows
+        self._refused = []
+
+    def enforce_allowlist(self) -> list[str]:
+        """Undo a page load that ended outside the guard (a server redirect), then
+        return every URL refused since the last call, oldest first."""
+        url = self.page.url
+        if not self._is_allowed(url):
+            self._refused.append(url)
+            self._leave_page()
+        refused, self._refused = self._refused, []
+        return refused
+
+    def _filter_request(self, route: Route, request: Request) -> None:
+        if request.is_navigation_request() and not self._is_allowed(request.url):
+            # Only a page's main frame counts as the agent going somewhere;
+            # an outside iframe on an allowed page is blocked without comment.
+            if _is_main_frame(request):
+                self._refused.append(request.url)
+            # "aborted" cancels the load like the Stop button: the page stays as
+            # it was, where other errors would replace it with an error page.
+            route.abort("aborted")
+            return
+        route.fallback()
+
+    def _is_allowed(self, url: str) -> bool:
+        if self._guard is None or urlparse(url).scheme not in GUARDED_SCHEMES:
+            return True
+        return self._guard(url)
+
+    def _leave_page(self) -> None:
+        """Go back from a page outside the guard, or to a blank page if there's no way back."""
+        with suppress(PlaywrightError):
+            if self.page.go_back(wait_until="load") is not None and self._is_allowed(self.page.url):
+                return
+        self.page.goto(BLANK_PAGE)
 
     def close(self) -> None:
         """Close the browser and stop Playwright. Safe to call more than once."""
@@ -133,6 +195,15 @@ class Browser:
                 predicate=lambda frame: _is_error_page(frame.url),
                 timeout=ERROR_PAGE_WAIT_MS,
             )
+
+
+def _is_main_frame(request: Request) -> bool:
+    """Whether ``request`` loads a page's main frame. A popup's first request
+    has no frame yet; it's a new page, so it counts."""
+    try:
+        return request.frame.parent_frame is None
+    except PlaywrightError:
+        return True
 
 
 def _is_error_page(url: str) -> bool:
