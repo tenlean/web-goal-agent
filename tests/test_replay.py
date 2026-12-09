@@ -331,7 +331,7 @@ def test_designed_to_fail_run_says_whether_it_failed_as_designed(
 
 def test_folder_without_a_trace_is_a_clear_error(tmp_path: Path) -> None:
     (tmp_path / "step-001.png").write_bytes(b"")
-    with pytest.raises(TraceError, match="isn't a run or eval folder"):
+    with pytest.raises(TraceError, match="isn't a run, eval or comparison folder"):
         build_replays(tmp_path)
 
 

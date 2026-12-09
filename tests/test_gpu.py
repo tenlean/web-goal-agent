@@ -2,7 +2,7 @@
 
 import subprocess
 
-from web_goal_agent.eval.gpu import COMMAND, GpuReading, parse_line, read_gpus
+from web_goal_agent.eval.gpu import COMMAND, GpuReading, hottest_gpu, parse_line, read_gpus
 
 HOT_LINE = "NVIDIA GeForce RTX 2070 SUPER, 87, 1410, 2115, 128.40, 98, 0x0000000000000060"
 
@@ -51,3 +51,11 @@ def test_no_nvidia_smi_means_no_readings() -> None:
 
     assert read_gpus(missing) == ()
     assert read_gpus(failing) == ()
+
+
+def test_hottest_gpu_ignores_unknown_temperatures() -> None:
+    cool = parse_line("A, 61, 1, 2, 3, 4, 0x0")
+    unknown = parse_line("B, [N/A], 1, 2, 3, 4, 0x0")
+    assert hottest_gpu((cool, unknown, parse_line(HOT_LINE))) == 87
+    assert hottest_gpu((unknown,)) is None
+    assert hottest_gpu(()) is None

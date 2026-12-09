@@ -79,6 +79,12 @@ def read_gpus(run: Runner | None = None) -> tuple[GpuReading, ...]:
     return tuple(parse_line(line) for line in output.splitlines() if line.strip())
 
 
+def hottest_gpu(readings: tuple[GpuReading, ...]) -> int | None:
+    """The highest temperature among ``readings``, if any GPU reported one."""
+    temperatures = [gpu.temperature_c for gpu in readings if gpu.temperature_c is not None]
+    return max(temperatures, default=None)
+
+
 def parse_line(line: str) -> GpuReading:
     """One line of ``nvidia-smi --format=csv,noheader,nounits`` output."""
     name, temperature, clock, max_clock, power, utilization, reasons = (

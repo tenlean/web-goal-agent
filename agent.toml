@@ -32,6 +32,10 @@ sites_dir = "sites"         # static test sites, served locally during eval (N5)
 # repeatable. Remove a line to keep the model's default. `run` uses [providers.ollama].
 temperature = 0.0
 seed = 42
+# eval --compare: pause before the next configuration while the GPU is hotter than this,
+# so the second model isn't slowed by heat the first one left. Remove to never pause.
+cooldown_above_c = 85
+cooldown_s = 600
 
 [model]
 provider = "ollama"      # "ollama" (local, free) or "anthropic"; --provider overrides

@@ -12,7 +12,8 @@ close its ``<script>`` tag, and the script only ever inserts text with
 ``textContent``, never as HTML.
 
 An eval folder holds one run folder per task; for that, a viewer is
-built for each task, plus an index page linking to them.
+built for each task, plus an index page linking to them. A comparison
+folder holds one eval folder per configuration, and each gets the same.
 """
 
 import base64
@@ -42,18 +43,22 @@ def build_replay(run_dir: Path) -> Path:
 
 
 def build_replays(folder: Path) -> list[Path]:
-    """Build a viewer for a run folder, or for every run in an eval folder.
+    """Build a viewer for a run folder, for every run in an eval folder, or for every
+    run of every configuration in a comparison folder.
 
-    For an eval folder, an index page is written too, and it comes first
+    Each eval folder also gets an index page, which comes before its runs
     in the returned list.
     """
     if (folder / TRACE_FILE).is_file():
         return [build_replay(folder)]
     run_dirs = sorted(path.parent for path in folder.glob(f"*/{TRACE_FILE}"))
     if not run_dirs:
+        eval_dirs = sorted({path.parent.parent for path in folder.glob(f"*/*/{TRACE_FILE}")})
+        if eval_dirs:
+            return [path for eval_dir in eval_dirs for path in build_replays(eval_dir)]
         raise TraceError(
-            f"No {TRACE_FILE} in {folder} or its subfolders: it isn't a run or eval folder, "
-            "or its runs were recorded before traces were written."
+            f"No {TRACE_FILE} in {folder} or its subfolders: it isn't a run, eval or "
+            "comparison folder, or its runs were recorded before traces were written."
         )
     traces = [(run_dir, load_trace(run_dir)) for run_dir in run_dirs]
     replays = [build_replay(run_dir) for run_dir in run_dirs]
