@@ -40,7 +40,7 @@ is hostile by design (the prompt-injection pages, 012).
   run, because a viewer copies every screenshot. `run` and `eval` print
   the exact `replay` command instead.
 - **Untrusted text stays text.** A page can put HTML in its title or
-  text. The JSON has every `<` written as `<`, so it can't close its
+  text. The JSON has every `<` written as `\u003c`, so it can't close its
   `<script>` element. The script only sets `textContent`, never
   `innerHTML`. The index page escapes everything it writes. A test page
   with HTML in its title and text checks that none of it runs.
