@@ -5,6 +5,11 @@ HTTP library under it, whose timeouts the SDK lets through). Ollama has no
 equivalent of tool_choice, so a reply may have no tool call (the loop
 handles that) or several (we take the first; the agent acts once per step).
 Local models cost nothing, so cost is always $0.
+
+For repeatable evals the model can be unloaded (which also clears Ollama's
+cache of earlier prompts), and Ollama's list of loaded models says how
+much of the model sits on the GPU. Ollama doesn't report how many layers
+that is, only bytes.
 """
 
 import os
@@ -19,6 +24,7 @@ from web_goal_agent.providers.base import (
     ChatRequest,
     ChatResponse,
     ModelCall,
+    ModelMemory,
     ProviderError,
     ProviderUnavailableError,
     TokenUsage,
@@ -28,6 +34,8 @@ from web_goal_agent.providers.base import (
 PROVIDER_NAME = "ollama"
 DEFAULT_HOST = "http://localhost:11434"
 HTTP_NOT_FOUND = 404
+# The tag Ollama adds to a model name without one.
+DEFAULT_TAG = ":latest"
 
 
 class OllamaChatModel:
@@ -86,6 +94,33 @@ class OllamaChatModel:
             raise ProviderError(f"Ollama call failed: {error}") from error
         latency_ms = round((time.perf_counter() - started) * 1000)
         return parse_chat_response(response, self.model, latency_ms)
+
+    def unload(self) -> None:
+        """Unload the model if Ollama has it loaded (for every client of this server).
+
+        A request with ``keep_alive=0`` and no prompt is how ``ollama stop`` does
+        it. Asking only when the model is loaded means this never loads it.
+        """
+        try:
+            if self._loaded_model() is None:
+                return
+            self._client.generate(model=self.model, keep_alive=0)
+        except (ollama.ResponseError, ConnectionError, httpx.HTTPError) as error:
+            raise ProviderError(f"Couldn't unload {self.model} from Ollama: {error}") from error
+
+    def memory_use(self) -> ModelMemory | None:
+        """Bytes of the loaded model, and how many are on the GPU, from Ollama's /api/ps."""
+        try:
+            loaded = self._loaded_model()
+        except (ollama.ResponseError, ConnectionError, httpx.HTTPError):
+            return None
+        if loaded is None or not loaded.size:
+            return None
+        return ModelMemory(size_bytes=loaded.size, vram_bytes=loaded.size_vram or 0)
+
+    def _loaded_model(self) -> ollama.ProcessResponse.Model | None:
+        names = {self.model, self.model + DEFAULT_TAG}
+        return next((loaded for loaded in self._client.ps().models if loaded.model in names), None)
 
 
 def ollama_host() -> str:

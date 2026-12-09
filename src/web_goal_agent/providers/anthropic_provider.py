@@ -33,6 +33,7 @@ from web_goal_agent.providers.base import (
     ChatRequest,
     ChatResponse,
     ModelCall,
+    ModelMemory,
     ProviderError,
     ProviderUnavailableError,
     TokenUsage,
@@ -111,6 +112,12 @@ class AnthropicChatModel:
             raise ProviderError(f"Anthropic API call failed: {error}") from error
         latency_ms = round((time.perf_counter() - started) * 1000)
         return parse_message(message, self.model, self._pricing, latency_ms)
+
+    def unload(self) -> None:
+        """Nothing to free: the model runs on Anthropic's servers."""
+
+    def memory_use(self) -> ModelMemory | None:
+        return None
 
 
 def build_request_params(request: ChatRequest, config: AnthropicConfig) -> dict[str, Any]:
