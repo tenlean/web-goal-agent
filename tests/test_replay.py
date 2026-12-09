@@ -1,10 +1,12 @@
 """The HTML replay viewer (SPEC.md R6.2)."""
 
+import io
 import re
 import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from playwright.sync_api import Page
 
 from tests.fakes import FakeChatModel, tool, verdict
@@ -29,6 +31,7 @@ from web_goal_agent.replay.viewer import (
     build_replay,
     build_replays,
     failure_step,
+    shrink_to_jpeg,
 )
 
 COUNT_BUTTON = 2  # on actions.html
@@ -361,3 +364,28 @@ def test_replay_of_a_long_run_stays_quick_to_build(
     started = time.perf_counter()
     build_replay(tmp_path)
     assert time.perf_counter() - started < 2
+
+
+def test_max_width_shrinks_screenshots_to_jpeg(
+    browser: Browser, pages_url: str, tmp_path: Path
+) -> None:
+    """R6.2: a viewer to publish can have smaller screenshots; the outline still lines up."""
+    record_run(browser, pages_url, tmp_path, THREE_STEPS)
+    full_size = build_replay(tmp_path).stat().st_size
+    path = build_replay(tmp_path, max_width=640)
+    assert path.stat().st_size < full_size / 2
+
+    page = open_replay(browser, path, step=1)
+    image = page.locator("#screenshot")
+    assert (image.get_attribute("src") or "").startswith("data:image/jpeg;base64,")
+    assert page.evaluate("document.getElementById('screenshot').naturalWidth") == 640
+    assert page.locator("#target-box").is_visible()
+
+
+def test_shrinking_never_enlarges(tmp_path: Path) -> None:
+    picture = tmp_path / "small.png"
+    Image.new("RGB", (300, 200), "white").save(picture)
+    with Image.open(io.BytesIO(shrink_to_jpeg(picture, 640))) as result:
+        assert (result.format, result.size) == ("JPEG", (300, 200))
+    with Image.open(io.BytesIO(shrink_to_jpeg(picture, 150))) as result:
+        assert result.size == (150, 100)

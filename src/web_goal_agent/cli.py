@@ -325,10 +325,19 @@ def replay(
             file_okay=False,
         ),
     ],
+    max_width: Annotated[
+        int | None,
+        typer.Option(
+            "--max-width",
+            min=100,
+            help="Scale screenshots down to this many pixels wide, as JPEG, for a smaller "
+            "file to publish.",
+        ),
+    ] = None,
 ) -> None:
     """Build an HTML viewer to step through a recorded run, screenshot by screenshot."""
     try:
-        paths = build_replays(run_dir)
+        paths = build_replays(run_dir, max_width)
     except TraceError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=EXIT_ERROR) from error
